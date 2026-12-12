@@ -16,6 +16,14 @@ const DISCIPLINE_MARK = '执行政策'
 /** 原生 persona 的段名。启用汉化时清空它，让身份段独占身份 */
 const PERSONA_PREFIX_SECTION = 'deployment:persona-prefix'
 
+/** Timeline 展示引导：只在原生主代理规划段存在时注入，避免 Timeline 关闭时留下指向不存在工具的话 */
+const TIMELINE_USAGE_SECTION = 'timeline:usage-zh'
+const TIMELINE_USAGE_ORDER = 200
+const TIMELINE_MANAGER_MARKS = ['## Task planning with Timeline', '## 用 Timeline 规划任务']
+const TIMELINE_USAGE_ZH = `## 用 Timeline 展示工作状态
+
+用 Timeline 向用户展示你当前的工作状态，包括你现在的发现，进展也记得写给用户看。不要在任务全部完成时才记得更新，否则用户看到的就是一个任务突然100%的进度了，中间的过程用户看不到`
+
 // 历史防线，不要移除：早期版本把工作目录写进身份段，整份系统提示词的前缀缓存因此从头失效。
 // 这行兜底把 {{cwd}} 整行删掉，既防路径回流，也避开未注册变量炸掉整份组装（见 文档/机制/身份段.md）
 const CWD_PLACEHOLDER = '{{cwd}}'
@@ -179,7 +187,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 		[/1–(\d+) search queries; their results are merged\./g, '提供 1–$1 个搜索词，合并返回搜索结果。'],
 		[/The (read|write|edit|apply_patch|glob|grep|bash|pwsh|web_fetch|web_search|workflow) tool is no longer available\. Its (?:guidance no longer applies|instructions no longer apply)\./g, '$1 工具已不可用，相关指引不再生效。'],
 		[/Start independent delegations with (`[^`]+`(?: or `[^`]+`)*) together in one assistant message and continue useful work while they run\. The concurrency limit of all the subagents is (\d+)\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\. Collect the subagent results required to complete the task before giving the user a final answer\./g,
-			(_, names, limit) => `在同一条助手消息中用 ${names.replaceAll(' or ', ' 或 ')} 一起发出相互独立的委派，等待期间继续推进其他工作。所有子智能体合计最多并发 ${limit} 个。只剩等待结果时结束本回合，不要休眠或轮询；下一个结果会开启新回合。答复用户前，收齐完成任务所需的子智能体结果。`],
+			(_, names, limit) => `在同一条助手消息中用 ${names.replaceAll(' or ', ' 或 ')} 一起发出相互独立的委派。所有子智能体合计最多并发 ${limit} 个。只剩等待结果时结束本回合，不要休眠或轮询；下一个结果会开启新回合。答复用户前，收齐完成任务所需的子智能体结果。`],
 		[/Delegation depth for `([^`]+)`: current (\d+), maximum (\d+), remaining levels 0\. Do not call `([^`]+)` at this depth; carry out the work directly\./g,
 			'工具 `$1` 的当前委派深度为 $2，上限为 $3，剩余 0 层。此深度下不要调用 `$4`，请直接完成工作。'],
 		...patterns,
@@ -351,6 +359,19 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 		return [...rest, { name: batch.section, order: Number.MAX_SAFE_INTEGER, text: batch.text, interpolate: false }]
 	}
 
+	// 只在原生 Timeline 的主代理规划段出现时补一段展示引导；worker 继续用原生 Shared task planning。
+	const appendTimelineSection = (sections, source) => {
+		if (!Array.isArray(sections) || !Array.isArray(source)) return sections
+		const manager = source.some(section =>
+			section?.name === 'timeline:planning' &&
+			section.retire !== true &&
+			typeof section.text === 'string' &&
+			TIMELINE_MANAGER_MARKS.some(mark => section.text.includes(mark)))
+		if (!manager) return sections
+		const rest = sections.filter(section => section?.name !== TIMELINE_USAGE_SECTION)
+		return [...rest, { name: TIMELINE_USAGE_SECTION, order: TIMELINE_USAGE_ORDER, text: TIMELINE_USAGE_ZH, interpolate: false }]
+	}
+
 	return function apply(ctx) {
 		// 装配层会用 tool provider 的原始 schema 覆盖 tools，瀑布里的工具翻译必须在这里补一次。
 		// 开关检查留在包装内部：关闭时原样返回，与原生逐字节一致
@@ -370,7 +391,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 				: assembled.sections
 			return {
 				...assembled,
-				sections: appendBatchSection(sections),
+				sections: appendBatchSection(appendTimelineSection(sections, assembled.sections)),
 				contexts: Array.isArray(assembled.contexts) ? assembled.contexts.map(translateContribution) : assembled.contexts,
 				tools: Array.isArray(assembled.tools) ? assembled.tools.map(translateTool) : assembled.tools,
 			}

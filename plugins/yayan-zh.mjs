@@ -163,10 +163,10 @@ ${EXECUTION_POLICY_ZH}
 		'create_goal 可以从任何语言的直接人类请求中推断目标意图。会话恢复或 fork 之后，活动目标会处于解除武装状态：当人类以任何措辞或语言要求继续或恢复时，用 update_goal 的 resume 动作重新武装它。只有目标确实达成时才标记 complete。只有当同一个阻塞条件连续持续至少 3 个目标轮次之后，才标记 blocked，并在 blocked_reason 中报告那个具体条件；困难、不确定或还有有用工作都不算阻塞。'],
 
 	['Start independent subagent delegations together in one assistant message and continue useful work while they run.',
-		'把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动，并在它们运行期间继续做有用的事。'],
+		'把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动。'],
 
 	['Start independent subagent_fork delegations together in one assistant message and continue useful work while they run.',
-		'把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动，并在它们运行期间继续做有用的事。'],
+		'把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动。'],
 
 	['Prefer showing the primary results within your final response alongside a brief explanation. Use ![Description](<path/to/image.png>) when an image supports an explanation or comparison. Use [Description](<path/to/image.png>) when referring to an image or listing files. Enclose Markdown file destinations in angle brackets, especially paths containing spaces. Do not call present just to list edited source files, or run commands to check whether a diff view will appear. Use present when a separate file card helps the user open the complete deliverable, including images, Office documents, spreadsheets, and slide decks. Each presented file adds a card below the reply, with preview and native-open actions. Avoid repeating results already shown inline unless the separate card adds useful access. Outside commands, configuration expressions, and code blocks, link every mention of an existing file, including repeats and tables, to its full path relative to the working directory or absolute; append #L24 or #L24-L30 to the target for known lines. Use the filename or a clear alias as the label, adding only enough parent directories to distinguish files; keep full paths out of labels. Default to the name alone; when precise locations matter, append :24 or :24–30, with no # or L in the line suffix.',
 		'优先在最终答复里直接展示主要结果，并配一句简短说明。当一张图有助于解释或对比时，用 ![Description](<path/to/image.png>) 嵌入它；要指向某张图片或列出文件时，用 [Description](<path/to/image.png>)。Markdown 文件目标请用尖括号包裹，路径含空格时尤其如此。不要仅仅为了列出改动过的源文件而调用 present，也不要为了确认会不会出现 diff 视图而跑命令。当一个独立的文件卡片能帮用户打开完整交付物时（包括图片、Office 文档、电子表格和幻灯片），才用 present。每个被呈现的文件都会在回复下方加一张卡片，带预览与原生打开操作。避免重复已经内联展示过的结果，除非那张独立卡片能提供有用的访问入口。除命令、配置表达式与代码块之外，每一处提到已存在文件的地方——包括重复提及和表格里的——都要链接到它相对于工作目录的完整路径或绝对路径；已知行号时在目标后追加 #L24 或 #L24-L30。标签用文件名或清晰的别名，只补充足够区分的父目录；标签里不要放完整路径。默认只用文件名；需要精确位置时追加 :24 或 :24–30，行号后缀不带 # 或 L。'],
@@ -1592,7 +1592,7 @@ const PATTERNS = [
 		(_m, objective, reason) => `<goal_blocked>\n目标：${objective}\n受阻塞：${reason}\n目标已标记受阻，这次自主运行即将结束。现在给用户写收尾消息：说明到目前为止完成了什么，描述具体的阻塞情况以及你尝试过什么，并明确还需要用户做什么才能继续。只报告早先轮次与本会话工具结果真正确立的内容；某个细节不在会话里，就说明它不在，不要编造。直接对用户说话。本次运行不要再调用任何工具；后续工作等用户的下一条指示。\n</goal_blocked>`],
 	// 0.2.2-rc.3：tool:subagent 的委派纪律段，工具名由当前可见工具拼出
 	[/^Start independent delegations with (`[^`]+`(?: or `[^`]+`)*) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\. Collect the subagent results required to complete the task before giving the user a final answer\./m,
-		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出，并在它们运行时继续做有用的工作。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`],
+		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`],
 	// 0.2.2-rc.3：subagent 的自我介绍段，agent 名字由 harness 注入，只能按模式匹配
 	[/You are the root agent\. Your name is "([^"]+)"\./,
 		(_m, name) => `你是根代理，名字是 "${name}"。`],
@@ -2380,7 +2380,7 @@ const PATTERNS = [
 	],
 	[
 		/Start independent delegations with (.+?) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\./,
-		(_m, names) => `同时发起相互独立的委派（${names.replace(' or ', ' 或 ')}），放在同一条 assistant 消息里，并在它们运行时继续做有用的工作。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
+		(_m, names) => `同时发起相互独立的委派（${names.replace(' or ', ' 或 ')}），放在同一条 assistant 消息里。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
 	],
 	[
 		/create_goal may infer goal intent from a direct human request in any language\. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it\. Mark complete only when the objective is actually achieved\. Mark blocked only after the same blocking condition persists for at least (\d+) consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked\./,

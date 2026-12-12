@@ -381,6 +381,7 @@ for (const [key, apply, row] of [['yayan', applyYayan, standard], ['cangjie', ap
 	ok(plan.text.includes('你处于计划模式') && !plan.text.includes('You are in plan mode'), key + ' 匹配新版计划模式前缀与原生正文')
 	ok(out.sections.find(s => s.retire)?.text.includes('已不可用'), key + ' 翻译原生工具退役提示')
 	ok(out.sections.includes(sections[2]), key + ' 未知段落保持原样')
+	ok(!out.sections.some(section => section.name === 'timeline:usage-zh'), key + ' 未启用 Timeline 时不注入展示引导')
 }
 ok(commonSource.includes('ctx.on(\'agent/pre-step\''), '公共层注册 agent/pre-step')
 ok(commonSource.includes('isPresetEnabled(presetKey)'), '公共层按预设开关直通')
@@ -449,6 +450,26 @@ ok(commonSource.includes('isPresetEnabled(presetKey)'), '公共层按预设开�
 			const probe = assembled.sections.find(section => section.name === 'probe')
 			ok(probe?.text !== en, key + ' 翻掉 ' + label)
 		}
+		// 子代理引导里不能再出现“等待期间继续工作”，否则和用户要求停手的注入句冲突。
+		const SUBAGENT_GUIDANCES = [
+			'Start independent delegations with `subagent` or `subagent_fork` together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn. Collect the subagent results required to complete the task before giving the user a final answer.',
+			'Start independent subagent delegations together in one assistant message and continue useful work while they run.',
+			'Start independent subagent_fork delegations together in one assistant message and continue useful work while they run.',
+			'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn.',
+		]
+		for (const source of SUBAGENT_GUIDANCES) {
+			const assembled = await assemble({}, {}, async () => ({ sections: [{ name: 'tool:subagent', text: source }], contexts: [], tools: [], variables: {} }))
+			const text = assembled.sections.find(section => section.name === 'tool:subagent')?.text ?? ''
+			ok(
+				!text.includes('等待期间继续推进其他工作') &&
+				!text.includes('运行期间继续做有用的事') &&
+				!text.includes('运行时继续做有用的工作'),
+				key + ' 删除子代理引导里的继续工作句',
+			)
+			if (source.includes('When only waiting')) {
+				ok(text.includes('结束你的回合'), key + ' 保留子代理等待时的结束回合提示')
+			}
+		}
 	}
 	// RRULE 的示例在 dsh 源码里是字面反斜杠加 n；键里写成真换行就整段不命中（rc.5 复核时踩过）。
 	ok(PARAGRAPHS[5][0].includes('20260901T080000\\nRRULE'), 'RRULE 示例用字面反斜杠加 n')
@@ -516,6 +537,35 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		ok(context('timeline:delegation').includes('Timeline 委派：父会话 s9'), key + ' 翻掉 Timeline 的委派上下文')
 		ok(!assembled.tools[0].description.includes('Check what remains') && assembled.tools[0].parameters.properties.limit.description.includes('最多给出的建议数，1–500'),
 			key + ' 翻掉 timeline_pull 的描述与随配置变化的 limit 说明')
+		const usage = section('timeline:usage-zh')
+		ok(
+			usage.includes('## 用 Timeline 展示工作状态') &&
+			usage.includes('包括你现在的发现') &&
+			usage.includes('不要在任务全部完成时才记得更新'),
+			key + ' 注入 Timeline 展示引导',
+		)
+		ok(assembled.sections.filter(item => item.name === 'timeline:usage-zh').length === 1,
+			key + ' Timeline 展示引导只注入一次')
+		ok(assembled.sections.find(item => item.name === 'timeline:usage-zh')?.order === 200,
+			key + ' Timeline 展示引导排在规划段之后、工具段之前')
+		const workerOnly = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+			sections: [{ name: 'timeline:planning', text: WORKER }],
+			contexts: [],
+			tools: [],
+			variables: {},
+		}))
+		ok(!workerOnly.sections.some(item => item.name === 'timeline:usage-zh'),
+			key + ' 不给 Timeline worker 注入展示引导')
+		setPresetState({ yayan: false, cangjie: false, maliang: false })
+		const disabled = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+			sections: [{ name: 'timeline:planning', text: PLANNING }],
+			contexts: [],
+			tools: [],
+			variables: {},
+		}))
+		ok(!disabled.sections.some(item => item.name === 'timeline:usage-zh'),
+			key + ' 关闭预设时 Timeline 展示引导也不注入')
+		setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: true })
 		const decision = await handlers.get('agent/pre-step')({}, async () => ({
 			kind: 'continue',
 			messages: [

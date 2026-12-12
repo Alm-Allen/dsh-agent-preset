@@ -259,12 +259,12 @@ ${EXECUTION_POLICY_ZH}
 
 	[
 		"Start independent subagent delegations together in one assistant message and continue useful work while they run.",
-		"把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动，并在它们运行期间继续做有用的事。",
+		"把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动。",
 	],
 
 	[
 		"Start independent subagent_fork delegations together in one assistant message and continue useful work while they run.",
-		"把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动，并在它们运行期间继续做有用的事。",
+		"把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动。",
 	],
 
 	[
@@ -1601,7 +1601,7 @@ const PATTERNS = [
 	// 0.2.2-rc.3：tool:subagent 的委派纪律段，工具名由当前可见工具拼出
 	[
 		/^Start independent delegations with (`[^`]+`(?: or `[^`]+`)*) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\. Collect the subagent results required to complete the task before giving the user a final answer\./m,
-		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出，并在它们运行时继续做有用的工作。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`,
+		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`,
 	],
 	// 0.2.2-rc.3：subagent 的自我介绍段，agent 名字由 harness 注入，只能按模式匹配
 	[
@@ -1673,7 +1673,7 @@ const PATTERNS = [
 	[
 		/Start independent delegations with (.+?) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\./,
 		(_m, names) =>
-			`同时发起相互独立的委派（${names.replace(" or ", " 或 ")}），放在同一条 assistant 消息里，并在它们运行时继续做有用的工作。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
+			`同时发起相互独立的委派（${names.replace(" or ", " 或 ")}），放在同一条 assistant 消息里。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
 	],
 	[
 		/create_goal may infer goal intent from a direct human request in any language\. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it\. Mark complete only when the objective is actually achieved\. Mark blocked only after the same blocking condition persists for at least (\d+) consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked\./,
