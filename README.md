@@ -63,9 +63,9 @@ dsh plugin --profile web remove @alm-allen/dsh-yinyu-preset
 
 ## 兼容性
 
-只支持 **dsh 0.2.2-rc.5**（web 与 desktop 的核心包、`dsh-web-app` 都是这一版）。rc.4 与 rc.5 没有改动 shipped 预设，三个被覆盖的预设与 rc.3 逐字相同。插件通过 `cordis.patch.yml` 完整覆盖三个原生预设，因此升级 DSH 后需要重新核对出货预设，尤其是 `standard`、`ptc`、`cordis` 的插件行；不再为旧版 DSH 保留兼容行或兼容词条。
+只支持 **DSH 0.3.0-rc.1**，对应源码标签 `dsh-v0.3.0-rc.1`（`bb6cdc3826`）。升级时请按安装包版本切到对应标签，再比较 `standard`、`ptc`、`cordis` 的原生预设。聊天和极简模式保持原样。
 
-版本基准只跟新的那两个：npm 上最新的 rc 与最新的 α。今天 `latest`/`next` 都是 0.2.2-rc.5，`alpha` 停在 0.2.2-alpha.3——同一个 base 版本下 `alpha` 排在 `rc` 之前，所以最新 α 比 rc 旧，基准只剩 rc.5。
+新版 DSH 会保存每个系统提示词段的排序值。插件补写身份段时沿用原生顺序，仓颉的批量调用指引排在原生段落之后。`plugins/native-text.mjs` 收录这一版新增的通用和 PTC 词条。汉化范围是 DSH 原生提示词、工具说明和内置技能目录。
 
 插件还会在 bundle 层把 `dsh-web-app` 挂的 `@deepseek-ai/dsh-harness-dev-context` 整行禁用（`cordis.patch.yml` 顶层的 `- id: harness-dev-context` 两行）：它注册的检出目录说明、Web GUI 定位与改产物须知两段 section，以及检出路径与 GUI URL 两条运行时上下文，都与汉化无关。要恢复，删掉那两行。
 
@@ -82,7 +82,7 @@ npm install
 npm test        # 等价于 node plugins/self-test.mjs
 ```
 
-自测覆盖包清单、三个预设与 shipped 的逐行对齐（含 `time-context` 的禁用）、开关默认值、汉化层关闭直通与开启替换、检出目录遮蔽，以及浏览器客户端注册协议。
+将环境变量 `DSH_CHECKOUT` 指向已检出对应标签的源码目录时，自测会逐行比较三份原生预设。常规自测覆盖包清单、预设配置（含 `time-context` 的禁用）、开关默认值、汉化层关闭直通与开启替换、检出目录遮蔽，以及浏览器客户端注册协议。
 
 机制说明与踩坑记录在 `文档/`（本目录不进 git 追踪）；代码注释只留结论并指回对应那篇。
 

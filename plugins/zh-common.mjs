@@ -1,3 +1,4 @@
+import { nativeText, ptcText } from './native-text.mjs'
 import { isPresetEnabled } from './preset-state.mjs'
 
 // 雅言、仓颉、马良三份汉化层共用的机制，各自的翻译表留在自己文件里。
@@ -44,8 +45,7 @@ function translateToolList(tools, layers) {
  * 让工具翻译穿过装配层。
  *
  * 装配层（SystemPrompt.assemble）在瀑布之后用 tool provider 的原始 schema 覆盖
- * tools 字段，瀑布里翻好的工具描述会被丢掉。rc 0.2.1 没有这层覆盖，α 0.2.2 起有；
- * 包一层对两版都成立，已经翻过的文本再翻一次不变。
+ * tools 字段，因此在返回时翻译工具描述。
  * 详见 文档/机制/翻译层.md 的「为什么要包一层 assemble」。
  */
 function installAssemblePatch(service, translate) {
@@ -149,6 +149,7 @@ export function translateBudgetDetail(detail) {
  * planMode 是 plan mode 段的英中对照，batch 是只属于 PTC 的批量引导段。
  */
 export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batch }) {
+	prose = new Map([...(presetKey === 'cangjie' ? ptcText : []), ...nativeText, ...prose])
 	const identityZh = prose.get(IDENTITY_EN) ?? ''
 
 	// 正文必须是常量：写进工作目录这类每轮都变的事实会让整份系统提示词的前缀缓存失效
@@ -168,15 +169,26 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 	const collapseDoc = (text) => text.replace(/\s+/g, ' ').trim()
 	const docIndex = docs === undefined
 		? undefined
-		: new Map([...docs].map(([key, value]) => [collapseDoc(key), value]))
+		: new Map([...prose, ...docs].map(([key, value]) => [collapseDoc(key), value]))
 
 	// 同一段文本里同一句话可能出现多次（schedule_create 与 schedule_edit 共用 TITLE_HELP，
 	// 两段参数说明在一份 tools:sdk 里各出现一次）。非全局替换只翻第一处，后面几处透出英文原文。
 	// PATTERNS 里少数条目直接写句子而不是正则，转义后再取全局，替换语义保持一致。
-	const globalPatterns = patterns.map(([pattern, replacement]) => {
+	const globalPatterns = [
+		[/Maximum entries to return, from 1 to (\d+)\. Defaults to (\d+)\./g, '最多返回的条目数，范围为 1 到 $1，默认为 $2。'],
+		[/1–(\d+) search queries; their results are merged\./g, '提供 1–$1 个搜索词，合并返回搜索结果。'],
+		[/The (read|write|edit|apply_patch|glob|grep|bash|pwsh|web_fetch|web_search|workflow) tool is no longer available\. Its (?:guidance no longer applies|instructions no longer apply)\./g, '$1 工具已不可用，相关指引不再生效。'],
+		[/Start independent delegations with (`[^`]+`(?: or `[^`]+`)*) together in one assistant message and continue useful work while they run\. The concurrency limit of all the subagents is (\d+)\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\. Collect the subagent results required to complete the task before giving the user a final answer\./g,
+			(_, names, limit) => `在同一条助手消息中用 ${names.replaceAll(' or ', ' 或 ')} 一起发出相互独立的委派，等待期间继续推进其他工作。所有子智能体合计最多并发 ${limit} 个。只剩等待结果时结束本回合，不要休眠或轮询；下一个结果会开启新回合。答复用户前，收齐完成任务所需的子智能体结果。`],
+		[/Delegation depth for `([^`]+)`: current (\d+), maximum (\d+), remaining levels 0\. Do not call `([^`]+)` at this depth; carry out the work directly\./g,
+			'工具 `$1` 的当前委派深度为 $2，上限为 $3，剩余 0 层。此深度下不要调用 `$4`，请直接完成工作。'],
+		...patterns,
+	].map(([pattern, replacement]) => {
 		if (typeof pattern === 'string') return [new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), replacement]
 		return pattern.global ? [pattern, replacement] : [new RegExp(pattern.source, pattern.flags + 'g'), replacement]
 	})
+
+	const goalPatterns = globalPatterns.filter(([pattern]) => pattern.source.startsWith('<goal_'))
 
 	// 顺序固定：精确段落、正则、JSDoc、子串。未知文本原样返回
 	const translateText = (text) => {
@@ -188,7 +200,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 		if (docs !== undefined && translated.includes('/** ')) {
 			translated = translated.replace(DOC_RE, (whole, body) => {
 				const raw = unescapeDoc(body)
-				const zh = docs.get(raw) ?? docIndex.get(collapseDoc(raw))
+				const zh = docIndex.get(collapseDoc(raw))
 				return zh === undefined ? whole : `/** ${escapeDoc(zh)} */`
 			})
 		}
@@ -205,13 +217,23 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 
 	const translateMessage = (message) => {
 		if (message === null || typeof message !== 'object' || message.role !== 'user') return message
+		const kind = message.source?.kind
+		if (kind === 'user' || kind === 'runtime-context') return message
 		const content = message.content
 		if (!Array.isArray(content)) return message
 		let changed = false
 		const next = content.map(block => {
 			if (block === null || typeof block !== 'object' || block.type !== 'text') return block
-			if (typeof block.text !== 'string' || !isInjectedBlock(block.text)) return block
-			const zh = translateText(block.text)
+			if (typeof block.text !== 'string') return block
+			// 只翻译目标模板，避免对目标正文和阻塞原因做二次替换。
+			const goal = kind === 'goal' || kind === 'tool-goal'
+			if (!goal && !isInjectedBlock(block.text)) return block
+			let zh = block.text
+			if (goal) {
+				for (const [pattern, replacement] of goalPatterns) zh = zh.replace(pattern, replacement)
+			} else {
+				zh = translateText(block.text)
+			}
 			if (zh === block.text) return block
 			changed = true
 			return { ...block, text: zh }
@@ -221,8 +243,12 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 
 	const translateContribution = (entry) => {
 		if (entry === null || typeof entry !== 'object') return entry
-		const zh = planMode !== undefined && entry.text === planMode.en ? planMode.zh : translateText(entry.text)
-		return zh === entry.text ? entry : { ...entry, text: zh }
+		const zh = planMode !== undefined && entry.text === `The following instructions apply only while plan mode is active.\n\n${planMode.en}`
+			? `以下指令仅在计划模式生效期间适用。\n\n${planMode.zh}`
+			: translateText(entry.text)
+		const replacement = translateText(entry.replacement)
+		if (zh === entry.text && replacement === entry.replacement) return entry
+		return { ...entry, text: zh, ...(replacement === undefined ? {} : { replacement }) }
 	}
 
 	// 只翻顶层不够：workflow 的 meta.phases[].title 这类嵌套参数同样发给模型。深度上限只防异常结构
@@ -303,7 +329,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 		})
 		if (pinned) return next
 		if (next.some(section => typeof section?.text === 'string' && section.text.includes(DISCIPLINE_MARK))) return next
-		return [{ name: IDENTITY_SECTION, text: identity, interpolate: false }, ...next]
+		return [{ name: IDENTITY_SECTION, order: -1000, text: identity, interpolate: false }, ...next]
 	}
 
 	const clearNativePersona = (sections) => {
@@ -318,11 +344,11 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, batc
 		return changed ? next : sections
 	}
 
-	// 追加成最后一段，离模型决定这一轮发哪些调用最近。同名先剔除，重复应用不会堆出两段
+	// 0.3.0 在瀑布后按 order 排序并持久化，批量引导始终排在最后。同名先剔除，重复应用不会堆出两段
 	const appendBatchSection = (sections) => {
 		if (!Array.isArray(sections) || batch === undefined) return sections
 		const rest = sections.filter(section => section?.name !== batch.section)
-		return [...rest, { name: batch.section, text: batch.text, interpolate: false }]
+		return [...rest, { name: batch.section, order: Number.MAX_SAFE_INTEGER, text: batch.text, interpolate: false }]
 	}
 
 	return function apply(ctx) {
