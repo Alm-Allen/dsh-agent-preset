@@ -148,12 +148,12 @@ const throughAssemble = async text => {
 		{ name: 'harness:identity', text: 'You are an AI agent powered by DeepSeek Harness.' },
 		{ name: 'probe', text },
 	]
-	const out = await assembleHandler(null, null, async () => ({ sections, contexts: [], tools: [], variables: { provider: 'p', model: 'm' } }))
+	const out = await assembleHandler(null, {}, async () => ({ sections, contexts: [], tools: [], variables: { provider: 'p', model: 'm' } }))
 	return out.sections[1].text
 }
 const throughStep = async text => {
 	const wrapped = `<system-reminder>\n${text}\n</system-reminder>`
-	const decision = await stepHandler(null, async () => ({
+	const decision = await stepHandler({}, async () => ({
 		kind: 'continue',
 		messages: [{ id: 'probe', role: 'user', content: [{ type: 'text', text: wrapped }] }],
 	}))
@@ -168,7 +168,7 @@ const throughStep = async text => {
 const throughTool = async text => {
 	const tools = [{ name: 'probe', description: text, parameters: { type: 'object', properties: {} } }]
 	const sections = [{ name: 'harness:identity', text: 'You are an AI agent powered by DeepSeek Harness.' }]
-	const out = await assembleHandler(null, null, async () => ({ sections, contexts: [], tools, variables: { provider: 'p', model: 'm' } }))
+	const out = await assembleHandler(null, {}, async () => ({ sections, contexts: [], tools, variables: { provider: 'p', model: 'm' } }))
 	return out.tools[0].description
 }
 

@@ -53,12 +53,6 @@ ${EXECUTION_POLICY_ZH}
 	['Use the read tool — not shell commands like cat — to inspect text files. Results include line numbers. Use offset and limit to continue reading large files.',
 		'用 read 工具——而不是 cat 之类的 shell 命令——查看文本文件。结果包含行号。用 offset 和 limit 继续读取大文件。'],
 
-	['Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.',
-		'用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。已存在的文件会被覆盖，所以先读取该文件（默认的 fs-observation-policy 要求如此），定点改动优先用 edit 而不是 write。'],
-
-	['Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. Read the file first (the default fs-observation-policy requires it), unless you just created or edited it in this session.',
-		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。它把字面量 old_string 替换为 new_string；默认情况下 old_string 必须恰好出现一次。如果 old_string 出现多次，请给出更具体的 old_string，或把 replace_all 设为 true。先读取该文件（默认的 fs-observation-policy 要求如此），除非你在本会话中刚刚创建或编辑过它。'],
-
 	['Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.',
 		'用 glob 工具——而不是 shell find——按路径模式发现文件。不含 "/" 的模式会在任意深度匹配文件名，所以 "*" 匹配整棵树里的每个文件，而不只是顶层。结果只含文件、永不返回目录，且包含隐藏与被忽略的文件：能装下的结果按修改时间顺序返回，更大的结果保留按修改时间排序的头部。'],
 
@@ -130,14 +124,6 @@ ${EXECUTION_POLICY_ZH}
 		'优先在最终答复里直接展示主要结果，并配一句简短说明。Markdown 文件链接（如 [Report](path/to/report.html)）会在侧边栏预览中打开该文件。图片可以内联预览，例如 ![Preview](/absolute/path/image.png)；同时附上文件链接，让无法内联显示的客户端仍能访问该图片。不要仅仅为了列出改动过的源文件而调用 present，也不要为了确认会不会出现 diff 视图而跑命令。当一个独立的文件卡片能帮用户打开完整交付物时（Office 文档、电子表格和幻灯片尤其如此），才使用 present。每个被声明的文件都会在回复下方生成一张卡片，带预览与用本机应用打开的操作。通常只选 1–2 个最重要的交付物；确有需要可以多给，但单次 present 调用最多 4 个文件。除非独立卡片能提供有用的访问入口，否则不要重复已经内联展示过的结果。在命令、配置表达式与代码块之外，把每一处对已存在文件的提及——包括重复出现和表格里的——都链接到它相对于工作目录的完整路径或绝对路径；已知行号时在目标后追加 #L24 或 #L24-L30。用文件名或清晰的别名作为标签，只保留足以区分不同文件的父目录；标签里不要写完整路径。默认只用文件名；需要精确位置时追加 :24 或 :24–30，行号后缀里不带 # 或 L。'],
 	['Use the read tool — not shell commands like cat — to inspect text files. Use offset and limit to continue reading large files.',
 		'用 read 工具——而不是 cat 之类的 shell 命令——查看文本文件。用 offset 和 limit 继续读取大文件。'],
-
-	['Read an existing file before overwriting it with write.',
-		'用 write 覆盖已有文件之前先读取它。不允许使用py、shell脚本等方式写文件。'],
-	['Read an existing file before overwriting it with write and prefer edit for targeted changes.',
-		'用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。用 write 覆盖已有文件之前先读取它，定点改动优先用 edit。'],
-
-	['Read a file before editing it unless you just created or edited it in this session.',
-		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。编辑之前先读取该文件，除非你在本会话中刚刚创建或编辑过它。'],
 
 	['Use the glob tool — not shell find — to discover files by path pattern.',
 		'用 glob 工具——而不是 shell find——按路径模式发现文件。'],
@@ -493,8 +479,6 @@ send_message 的目标用 spawn_teammate 或 list_agents 返回的 target；分�
 		'从人类直接请求中推断出的具体完成目标。'],
 	['Optional positive safe-integer limit on automatic continuation rounds.',
 		'可选的、自动继续轮次的正安全整数上限。'],
-	['Edit an existing UTF-8 text file by replacing literal text.',
-		'通过替换字面文本来编辑现有的 UTF-8 文本文件。改动已有文件内容必须走这里，不要用 sed -i 之类绕道。'],
 	['Path to edit, resolved by the filesystem backend.',
 		'要编辑的路径，由文件系统后端解析。'],
 	['Literal replacement text. Use an empty string to delete the match.',
@@ -610,8 +594,6 @@ send_message 的目标用 spawn_teammate 或 list_agents 返回的 target；分�
 		'已存在的普通文件的路径。相对路径按会话工作目录解析。'],
 	['Brief description for the user.',
 		'给用户的简短说明。'],
-	['Create or fully replace a UTF-8 text file.',
-		'创建或完整替换一个 UTF-8 文本文件。新建文件或整体重写文件内容必须走这里，不要用 shell 重定向 / heredoc 绕道。'],
 	['Path to write, resolved by the filesystem backend.',
 		'要写入的路径，由文件系统后端解析。'],
 	['Full UTF-8 text content to write.',
@@ -1521,8 +1503,6 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		'运行一段 TypeScript 程序来观察并操作桌面应用。全局 cua 对象已经就绪；应用对象与窗口对象可以跨调用留存。程序里只有 tools.cua 可用。其他会话工具在外面直接调用。用 inspect(...values) 展示选定的文本与图片。'],
 	['Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough surrounding context lines to match one place in the current file. The whole patch is checked first (syntax, hunk matching, missing files) and a rejected patch changes nothing; once applying starts, operations run in order, stop at the first failure, and are not rolled back, so re-read affected files before retrying when needed.',
 		'跨文件或彼此分离的区段要改时，优先用 apply_patch，而不是分多次调用 edit。给每个 hunk 留足够的上下文行，使其在当前文件里只匹配一处。整份补丁先做检查（语法、hunk 匹配、缺文件），被拒绝的补丁不会改动任何东西；一旦开始应用，操作按顺序执行，遇到第一个失败就停，且不回滚，所以必要时先重新读取受影响的文件再重试。'],
-	['Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.',
-		'用一份补丁创建、更新、删除或移动 UTF-8 文本文件；改动跨多个文件或彼此分离的区段时，优先用它而不是多次调用 edit。'],
 	['Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory.',
 		'补丁正文：以 *** Begin Patch 开头，以 *** End Patch 结尾。新增文件用 *** Add File: path，正文是 + 开头的行；修改用 *** Update File: path，后面可以跟 *** Move to: path，用 @@ 或 @@ 上下文与以空格开头的上下文行，+ 开头的新增行，- 开头的删除行；*** End of File 把最后一个 hunk 锚定到文件末尾。删除文件用 *** Delete File: path。路径相对会话工作目录。'],
 	[`Agent Teams is available in this session.
@@ -1925,16 +1905,12 @@ const PATTERNS = [
 		'要读取的路径，由文件系统后端解析。'],
 	['1-based first line to return. Defaults to 1.',
 		'要返回的第一行，从 1 开始计数。默认为 1。'],
-	['Create or fully replace a UTF-8 text file.',
-		'创建或完整替换一个 UTF-8 文本文件。新建文件或整体重写文件内容必须走这里，不要用 shell 重定向 / heredoc 绕道。'],
 	['Path to write, resolved by the filesystem backend. Provide `file_path` before `content` in the arguments.',
 		'要写入的路径，由文件系统后端解析。在参数里，`file_path` 要写在 `content` 之前。'],
 	['Full UTF-8 text content to write.',
 		'要写入的完整 UTF-8 文本内容。'],
 	['Required with sandbox_permissions: one sentence for the user explaining why this exact file operation needs the wider access. Use the language of the user’s current request.',
 		'与 sandbox_permissions 一起使用时必填：用一句话向用户说明为什么这次文件操作需要更宽的权限。使用用户当前请求所用的语言。'],
-	['Edit an existing UTF-8 text file by replacing literal text.',
-		'通过替换字面文本来编辑现有的 UTF-8 文本文件。改动已有文件内容必须走这里，不要用 sed -i 之类绕道。'],
 	['Path to edit, resolved by the filesystem backend. Provide `file_path` before `old_string` and `new_string` in the arguments.',
 		'要编辑的路径，由文件系统后端解析。在参数里，`file_path` 要写在 `old_string` 与 `new_string` 之前。'],
 	['Literal text to replace.',

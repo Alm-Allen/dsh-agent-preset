@@ -28,8 +28,31 @@ function snapshot(config) {
 	return Object.fromEntries(PRESET_KEYS.map(key => [key, readFlag(config, key)]))
 }
 
-/** 主插件：把三个开关发布到进程内镜像，汉化层在每次组装时读它。 */
+/** 主插件负责会话预设选择和汉化开关同步 */
 export function apply(ctx, config) {
+	ctx.inject(['agents', 'agentPresets'], scope => {
+		const switchingAgents = new WeakSet()
+		scope.on('agent/inbox/inserted', async ({ agent, message }) => {
+			if (agent.session.header.parentSession || switchingAgents.has(agent)) return
+			if (message.source.kind !== 'user' && !agent.inbox.nextTurn.length) return
+			if (scope.agents.turnBoundaryOf(agent.session).lastTurn !== 0) return
+			if (!/^gpt/i.test(agent.model.current()?.model)) return
+
+			const preset = scope.agentPresets.composedPreset(agent.ctx)
+			if (!preset || preset === 'standard') return
+
+			// 入队通知先于首轮唤醒，必须同步进入维护阶段，等预设切换完成再启动首轮
+			switchingAgents.add(agent)
+			try {
+				await agent.runMaintenance(() => scope.agentPresets.select(agent, 'standard'))
+			} catch (error) {
+				scope.logger.warn(`会话 ${agent.id} 自动切换标准模式失败：${error}`)
+			} finally {
+				switchingAgents.delete(agent)
+			}
+		})
+	})
+
 	let active = true
 
 	const publish = () => {

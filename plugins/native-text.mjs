@@ -1,5 +1,16 @@
 // dsh-v0.3.0-rc.2 原生提示词，长段优先，避免局部替换破坏整段匹配。
+const WRITE_GUIDANCE_ZH = "新建、整体重写或局部修改文件时，优先用 apply_patch。用 write 覆盖已有文件之前先读取它。不要用 Python、Shell 脚本等方式写文件。"
 export const nativeText = new Map([
+	["Read an existing file before overwriting it with write and prefer edit for targeted changes.", WRITE_GUIDANCE_ZH],
+	["Read an existing file before overwriting it with write.", WRITE_GUIDANCE_ZH],
+	["Create or fully replace a UTF-8 text file.",
+		"创建或完整替换一个 UTF-8 文本文件。优先用 apply_patch，补丁不可用或不适合时再用 write。不要用 shell 重定向或 heredoc 写文件。"],
+	["Read a file before editing it unless you just created or edited it in this session.",
+		"局部修改优先用 apply_patch。编辑之前先读取该文件，除非你在本会话中刚刚创建或编辑过它。不要用 Python、Shell 脚本等方式写文件。"],
+	["Edit an existing UTF-8 text file by replacing literal text.",
+		"通过替换字面文本来编辑现有的 UTF-8 文本文件。优先用 apply_patch，即使只改一处。补丁不可用或不适合时再用 edit。不要用 sed -i 等脚本写文件。"],
+	["Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.",
+		"用一份补丁创建、更新、删除或移动 UTF-8 文本文件。新建、整体重写或局部修改文件时，请优先用我（apply_patch），即使只改一处。尽量把相关改动合并到同一份补丁中。"],
 	["Send a message to an independent session. Use this tool only when the user explicitly asks you to send a message to another session.",
 		"向独立会话发送消息。仅当用户明确要求给其他会话发消息时使用此工具。"],
 	["The target session ID.",

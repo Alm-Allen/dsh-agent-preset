@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import vm from 'node:vm'
-import { Config } from './agent-preset.mjs'
+import { Config, apply as applyAgentPreset } from './agent-preset.mjs'
 import { PRESET_DEFAULTS, getPresetState, setPresetState } from './preset-state.mjs'
 import { apply as applyYayan } from './yayan-zh.mjs'
 import { apply as applyCangjie } from './cangjie-zh.mjs'
@@ -44,6 +44,8 @@ function harness() {
 
 /** 当前基准（0.3.0-rc.2）里 schedule_create 与 schedule_edit 共用的一段 title 参数说明 */
 const TITLE_DOC = '/** Task name of at most 120 characters in the user\'s language: action plus object. Omit timing, status, ids, and bracketed suffixes. */'
+const WRITE_DESC = 'Create or fully replace a UTF-8 text file.'
+const EDIT_DESC = 'Edit an existing UTF-8 text file by replacing literal text.'
 
 const BASE_ASSEMBLY = {
 	sections: [
@@ -159,6 +161,57 @@ const client = await read('plugins/client.js')
 const fallbacks = [...client.matchAll(/fallback: (true|false)/g)].map(match => match[1])
 equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值与 Host 一致')
 
+// 首轮模式由发送时的模型决定，入队通知本身不会等待异步监听器
+{
+	const { ctx, handlers } = harness()
+	ctx.inject = (_services, setup) => setup(ctx)
+	ctx.agents = { turnBoundaryOf: session => ({ lastTurn: session.lastTurn }) }
+	ctx.agentPresets = {
+		composedPreset: agentCtx => agentCtx.preset,
+		async select(agent, preset) {
+			await Promise.resolve()
+			agent.ctx.preset = preset
+		},
+	}
+	applyAgentPreset(ctx, PRESET_DEFAULTS)
+	const inserted = handlers.get('agent/inbox/inserted')
+	const message = { source: { kind: 'user' } }
+	for (const [model, preset, expected] of [
+		['GPT', 'ptc', 'standard'], ['gpt-5', 'cordis', 'standard'],
+		['GpT4', 'minimal', 'standard'], ['gptX', 'chat', 'standard'],
+		['gpt-5', 'standard', 'standard'], ['openai/gpt-5', 'ptc', 'ptc'],
+		['other', 'cordis', 'cordis'], [undefined, 'chat', 'chat'],
+	]) {
+		const maintenanceList = []
+		const agent = {
+			ctx: { preset }, session: { header: {}, lastTurn: 0 },
+			model: { current: () => model && { provider: 'gpt', model } },
+			runMaintenance(task) {
+				const pending = task()
+				maintenanceList.push(pending)
+				return pending
+			},
+		}
+		inserted({ agent, message })
+		inserted({ agent, message })
+		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 从 ${preset} 启动，首轮唤醒前只在需要时切换一次`)
+		await Promise.all(maintenanceList)
+		equal(agent.ctx.preset, expected, `${model} 的首轮模式为 ${expected}`)
+	}
+	let switchAttempts = 0
+	const agent = {
+		ctx: { preset: 'ptc' }, session: { header: {}, lastTurn: 1 },
+		inbox: { nextTurn: [] }, model: { current: () => ({ model: 'GPT' }) },
+		runMaintenance() { switchAttempts++ },
+	}
+	await inserted({ agent, message })
+	agent.session.lastTurn = 0
+	await inserted({ agent, message: { source: { kind: 'runtime-context' } } })
+	agent.session.header.parentSession = 'parent'
+	await inserted({ agent, message })
+	equal(switchAttempts, 0, '已开始的会话、单独注入的上下文和子会话均不触发切换')
+}
+
 // 三个汉化层的关闭时英文自有提示词 / 开启替换
 for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
 	setPresetState({ yayan: false, cangjie: false, maliang: false })
@@ -211,8 +264,10 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 	ok(textOf('tool:write').includes('覆盖已有文件之前先读取它'), key + ' 翻掉 write 的 guidance')
 	ok(textOf('tool:write-solo').includes('覆盖已有文件之前先读取它'), key + ' 翻掉只挂 write 时的 guidance')
 	ok(textOf('tool:edit').includes('编辑之前先读取该文件'), key + ' 翻掉 edit 的 guidance')
-	ok(textOf('tool:write').includes('不允许使用py、shell脚本等方式写文件') && !textOf('tool:write').includes('硬性要求'), key + ' write 的 guidance 带写文件限制')
-	ok(textOf('tool:edit').includes('不允许使用py、shell脚本等方式写文件') && !textOf('tool:edit').includes('硬性要求'), key + ' edit 的 guidance 带写文件限制')
+	for (const name of ['tool:write', 'tool:write-solo', 'tool:edit']) {
+		ok(textOf(name).includes('优先用 apply_patch') && textOf(name).includes('不要用 Python、Shell 脚本等方式写文件') && !textOf(name).includes('硬性要求'),
+			key + ' ' + name + ' 优先推荐 apply_patch 并保留写文件限制')
+	}
 	equal((textOf('tools:sdk').match(/任务名称/g) ?? []).length, 2, key + ' 同一段里重复出现的参数说明都翻')
 	ok(persona?.text === '', key + ' 打开时清空原生 persona')
 	ok(!translated.sections.some(section => section.name === 'cangjie:batch-calls'), key + ' 不追加批处理 section')
@@ -220,8 +275,6 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 
 // 关闭汉化时：只贴英文自有行为提示词，其余原文逐字透传
 {
-	const WRITE_DESC = 'Create or fully replace a UTF-8 text file.'
-	const EDIT_DESC = 'Edit an existing UTF-8 text file by replacing literal text.'
 	const WRITE_GUIDE = 'Read an existing file before overwriting it with write and prefer edit for targeted changes.'
 	const WRITE_SOLO = 'Read an existing file before overwriting it with write.'
 	const EDIT_GUIDE = 'Read a file before editing it unless you just created or edited it in this session.'
@@ -278,8 +331,11 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 		ok((key === 'cangjie') === !identity.includes(EN_BATCH), key + ' 关闭时仅雅言与马良追加英文批量调用说明')
 		ok(!identity.includes('你是由 DeepSeek Harness'), key + ' 关闭时身份段不出现中文')
 		ok(section('deployment:persona-prefix') === 'You are a coding agent powered by the {{model}} model.', key + ' 关闭时 persona 原样透传')
-		ok(section('tool:write').includes(WRITE_GUIDE) && section('tool:write').includes(EN_WRITE) && section('tool:edit').includes(EDIT_GUIDE) && section('tool:edit').includes(EN_WRITE) && section('tool:write-solo').includes(EN_WRITE),
-			key + ' 关闭时 write/edit 的 guidance 贴入英文写文件限制')
+		for (const name of ['tool:write', 'tool:write-solo', 'tool:edit']) {
+			const text = section(name)
+			ok(text.includes(name === 'tool:edit' ? EDIT_GUIDE : WRITE_SOLO) && text.includes(EN_WRITE) && text.includes('Prefer apply_patch') && !text.includes('prefer edit'),
+				key + ' 关闭时 ' + name + ' 优先推荐 apply_patch 并保留读取要求与写文件限制')
+		}
 		ok(section('tool:subagent').includes(EN_WAIT) && !section('tool:subagent').includes('continue useful work while they run') && section('tool:subagent').includes('When only waiting'),
 			key + ' 关闭时子代理引导删掉继续工作句并补英文停手等待句')
 		ok(section('tool:subagent-short').includes(EN_WAIT) && !section('tool:subagent-short').includes('continue useful work'), key + ' 关闭时短版子代理引导同样改成等待句')
@@ -928,7 +984,7 @@ var cua = connectCua(() => tools.cua);
 	}
 }
 
-// apply_patch 默认关闭（tool-fs 的 applyPatch: false），打开开关后这三处必须已经中文
+// apply_patch 的原生引导和参数说明保留，三个工具在两种语言下都优先推荐补丁。
 {
 	const GUIDE = 'Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough surrounding context lines to match one place in the current file. The whole patch is checked first (syntax, hunk matching, missing files) and a rejected patch changes nothing; once applying starts, operations run in order, stop at the first failure, and are not rolled back, so re-read affected files before retrying when needed.'
 	const DESC = 'Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.'
@@ -947,6 +1003,28 @@ var cua = connectCua(() => tools.cua);
 			key + ' 翻掉 apply_patch 的 guidance 段')
 		ok(assembled.tools[0].description.startsWith('用一份补丁') && assembled.tools[0].parameters.properties.input.description.startsWith('补丁正文：'),
 			key + ' 翻掉 apply_patch 的工具描述与 input 参数')
+
+		const rawTools = [
+			{ name: 'apply_patch', description: DESC },
+			{ name: 'edit', description: EDIT_DESC },
+			{ name: 'write', description: WRITE_DESC },
+		]
+		for (const chinese of [true, false]) {
+			setPresetState({ [key]: chinese })
+			const wiring = assemblingHarness(rawTools)
+			apply(wiring.ctx)
+			const { tools } = await wiring.service.assemble()
+			const label = key + (chinese ? ' 中文' : ' 英文')
+			ok(tools[0].description.includes(chinese ? '优先用我（apply_patch）' : 'Prefer me (apply_patch)'), label + ' apply_patch 用第一人称推荐自己')
+			ok(tools.slice(1).every(tool => tool.description.includes(chinese ? '优先用 apply_patch' : 'Prefer apply_patch') && !tool.description.includes('必须走这里')),
+				label + ' edit 和 write 的最终工具描述均优先推荐 apply_patch')
+			if (key !== 'cangjie') continue
+			const sdk = list => list.map(tool => `/** ${tool.description} */`).join('\n')
+			const out = await wiring.handlers.get('system-prompt/assemble')({}, {}, async () => ({
+				...BASE_ASSEMBLY, sections: [{ name: 'tools:sdk', text: sdk(rawTools) }],
+			}))
+			equal(out.sections.find(section => section.name === 'tools:sdk')?.text, sdk(tools), label + ' tools:sdk 的三条文件工具说明与直接调用一致')
+		}
 	}
 }
 

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Yayan, Cangjie and Maliang in one plugin; the switches only control translation, while behavior guidance is always active."
+    "description": "Toggle Chinese translations for Yayan, Cangjie and Maliang individually. Behavior guidance stays active in both languages. New GPT sessions automatically use Standard mode."
   }
 }

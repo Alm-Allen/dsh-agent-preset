@@ -1,9 +1,7 @@
 name: Release
 
-# 推一个 v* 标签，自动开一次 GitHub Release。
-#
-# GitHub 不会把标签自动变成 Release —— 它只为显式创建的标签建 Release，
-# 所以这里在打标签的那一刻替你做掉那一步。
+# 推送日期标签后创建 GitHub Release。同日追加发布用 -1、-2 等正整数后缀。
+# GitHub 将追加版本作为正式发布，npm 按 SemVer 将其视为预发布版本。
 #
 # 报告取自 CHANGELOG.md 里与这个标签同名的那一段（`## [2026.10.24] …`）：发版前的规矩只有一条 ——
 # **先在 CHANGELOG.md 顶上补一段，再打标签**。仓库里没有这一段、或者这一段是空的，
@@ -49,8 +47,8 @@ jobs:
             echo "::error::标签 $GITHUB_REF_NAME 与 package.json 的 version $version 不一致"
             exit 1
           fi
-          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
-            echo "::error::package.json 的 version $version 不是合法 semver（各段不许有前导零）"
+          if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[1-9][0-9]*)?$'; then
+            echo "::error::版本号应为 年.月.日 或 年.月.日-序号，各段不含前导零，序号从 1 开始"
             exit 1
           fi
 
@@ -77,8 +75,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -s notes.md ]; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --notes-file notes.md
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --latest --notes-file notes.md
           else
             echo "CHANGELOG.md 里没有 $GITHUB_REF_NAME 这一段，退回自动生成的提交清单。"
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --generate-notes
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --latest --generate-notes
           fi

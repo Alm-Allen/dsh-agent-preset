@@ -61,16 +61,6 @@ ${EXECUTION_POLICY_ZH}`,
 	],
 
 	[
-		"Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.",
-		"用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。已存在的文件会被覆盖，所以先读取该文件（默认的 fs-observation-policy 要求如此），定点改动优先用 edit 而不是 write。",
-	],
-
-	[
-		"Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. Read the file first (the default fs-observation-policy requires it), unless you just created or edited it in this session.",
-		"用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。它把字面量 old_string 替换为 new_string；默认情况下 old_string 必须恰好出现一次。如果 old_string 出现多次，请给出更具体的 old_string，或把 replace_all 设为 true。先读取该文件（默认的 fs-observation-policy 要求如此），除非你在本会话中刚刚创建或编辑过它。",
-	],
-
-	[
 		'Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.',
 		'用 glob 工具——而不是 shell find——按路径模式发现文件。不含 "/" 的模式会在任意深度匹配文件名，所以 "*" 匹配整棵树里的每个文件，而不只是顶层。结果只含文件、永不返回目录，且包含隐藏与被忽略的文件：能装下的结果按修改时间顺序返回，更大的结果保留按修改时间排序的头部。',
 	],
@@ -210,20 +200,6 @@ ${EXECUTION_POLICY_ZH}`,
 	[
 		"Use the read tool — not shell commands like cat — to inspect text files. Use offset and limit to continue reading large files.",
 		"用 read 工具——而不是 cat 之类的 shell 命令——查看文本文件。用 offset 和 limit 继续读取大文件。",
-	],
-
-	[
-		"Read an existing file before overwriting it with write.",
-		"用 write 覆盖已有文件之前先读取它。不允许使用py、shell脚本等方式写文件。",
-	],
-	[
-		"Read an existing file before overwriting it with write and prefer edit for targeted changes.",
-		"用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。用 write 覆盖已有文件之前先读取它，定点改动优先用 edit。",
-	],
-
-	[
-		"Read a file before editing it unless you just created or edited it in this session.",
-		"用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。编辑之前先读取该文件，除非你在本会话中刚刚创建或编辑过它。",
 	],
 
 	[
@@ -1477,10 +1453,6 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		"跨文件或彼此分离的区段要改时，优先用 apply_patch，而不是分多次调用 edit。给每个 hunk 留足够的上下文行，使其在当前文件里只匹配一处。整份补丁先做检查（语法、hunk 匹配、缺文件），被拒绝的补丁不会改动任何东西；一旦开始应用，操作按顺序执行，遇到第一个失败就停，且不回滚，所以必要时先重新读取受影响的文件再重试。",
 	],
 	[
-		"Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.",
-		"用一份补丁创建、更新、删除或移动 UTF-8 文本文件；改动跨多个文件或彼此分离的区段时，优先用它而不是多次调用 edit。",
-	],
-	[
 		"Patch text: start with *** Begin Patch and end with *** End Patch. Use *** Add File: path with + lines; *** Update File: path, optionally followed by *** Move to: path, with @@ or @@ context and space-prefixed context, + added, or - removed lines; *** End of File anchors the last hunk to the file end. Use *** Delete File: path to delete. Paths are relative to the Session working directory.",
 		"补丁正文：以 *** Begin Patch 开头，以 *** End Patch 结尾。新增文件用 *** Add File: path，正文是 + 开头的行；修改用 *** Update File: path，后面可以跟 *** Move to: path，用 @@ 或 @@ 上下文与以空格开头的上下文行，+ 开头的新增行，- 开头的删除行；*** End of File 把最后一个 hunk 锚定到文件末尾。删除文件用 *** Delete File: path。路径相对会话工作目录。",
 	],
@@ -1782,10 +1754,6 @@ const DOCS = new Map([
 	],
 	["Optional positive safe-integer limit on automatic continuation rounds.", "可选的、自动继续轮次的正安全整数上限。"],
 
-	[
-		"Edit an existing UTF-8 text file by replacing literal text.",
-		"通过替换字面文本来编辑现有的 UTF-8 文本文件。改动已有文件内容必须走这里，不要用 sed -i 之类绕道。",
-	],
 	["Path to edit, resolved by the filesystem backend.", "要编辑的路径，由文件系统后端解析。"],
 	["Literal replacement text. Use an empty string to delete the match.", "替换用的字面文本。用空字符串删除匹配内容。"],
 	[
@@ -1981,10 +1949,6 @@ const DOCS = new Map([
 	],
 	["Brief description for the user.", "给用户的简短说明。"],
 
-	[
-		"Create or fully replace a UTF-8 text file.",
-		"创建或完整替换一个 UTF-8 文本文件。新建文件或整体重写文件内容必须走这里，不要用 shell 重定向 / heredoc 绕道。",
-	],
 	["Path to write, resolved by the filesystem backend.", "要写入的路径，由文件系统后端解析。"],
 	["Full UTF-8 text content to write.", "要写入的完整 UTF-8 文本内容。"],
 

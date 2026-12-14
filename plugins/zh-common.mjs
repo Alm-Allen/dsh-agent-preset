@@ -16,6 +16,8 @@ const DISCIPLINE_MARK = '执行政策'
 /** 关闭汉化时仍生效的自有提示词（英文版）；原文继续透传，只把这些贴到对应位置 */
 const REPLY_CHINESE_EN = 'Reply body text and tool-call descriptions must be in Chinese.'
 const WRITE_LIMIT_EN = 'Do not write files using Python, shell scripts, or similar methods.'
+const EDIT_PREFERENCE_EN = 'Prefer apply_patch over edit even for a single change. Use edit when a patch is unavailable or unsuitable.'
+const WRITE_PREFERENCE_EN = 'Prefer apply_patch for new files, full replacements, and targeted changes. Use write only for creating or replacing files when a patch is unavailable or unsuitable.'
 const SUBAGENT_WAIT_EN = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
 const TIMELINE_PLANNING_REMINDER_EN = 'After finishing each phase or subtask, immediately update the matching task with timeline_tasks: set its status and done, and fill in the result (note, details) before moving on. Do not wait until the whole job is done to catch up; update promptly so the task tree reflects real progress and the user can see it at any time.'
 const TIMELINE_TASKS_REMINDER_EN = "After finishing each phase or subtask, immediately use it to update that task's status, done, and result note; do not save it all up for one batch at the end."
@@ -261,36 +263,32 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, exec
 			guided = guided.replaceAll(' and continue useful work while they run.', `. ${SUBAGENT_WAIT_EN}`)
 		}
 
+		if (guided.includes('Create, update, delete, or move UTF-8 text files with one patch;')) {
+			guided = guided.replace(
+				'; prefer it over multiple edit calls when a change spans several files or separated regions.',
+				'. Prefer me (apply_patch) over edit or write for new files, full replacements, and even single edits. Group related changes in one patch.',
+			)
+		}
+
 		if (!guided.includes(WRITE_LIMIT_EN)) {
 			if (guided.includes('Create or fully replace a UTF-8 text file.')) {
 				guided = guided.replace(
 					'Create or fully replace a UTF-8 text file.',
-					`Create or fully replace a UTF-8 text file. ${WRITE_LIMIT_EN}`,
+					`$& ${WRITE_PREFERENCE_EN} ${WRITE_LIMIT_EN}`,
 				)
 			}
 			if (guided.includes('Edit an existing UTF-8 text file by replacing literal text.')) {
 				guided = guided.replace(
 					'Edit an existing UTF-8 text file by replacing literal text.',
-					`Edit an existing UTF-8 text file by replacing literal text. ${WRITE_LIMIT_EN}`,
+					`$& ${EDIT_PREFERENCE_EN} ${WRITE_LIMIT_EN}`,
 				)
 			}
-			if (guided.includes('Use the write tool to create files or completely replace file contents.')) {
-				guided = guided.replace(
-					'Use the write tool to create files or completely replace file contents.',
-					`Use the write tool to create files or completely replace file contents. ${WRITE_LIMIT_EN}`,
-				)
+			if (guided.includes('Read a file before editing it unless you just created or edited it in this session.')) {
+				guided = `${guided} ${EDIT_PREFERENCE_EN} ${WRITE_LIMIT_EN}`
 			}
-			if (guided.includes('Use the edit tool for targeted changes to existing UTF-8 text files.')) {
-				guided = guided.replace(
-					'Use the edit tool for targeted changes to existing UTF-8 text files.',
-					`Use the edit tool for targeted changes to existing UTF-8 text files. ${WRITE_LIMIT_EN}`,
-				)
-			}
-			if (
-				guided.includes('Read an existing file before overwriting it with write') ||
-				guided.includes('Read a file before editing it unless you just created or edited it in this session.')
-			) {
-				guided = `${guided} ${WRITE_LIMIT_EN}`
+			if (guided.includes('Read an existing file before overwriting it with write')) {
+				guided = guided.replace(' and prefer edit for targeted changes.', '.')
+				guided = `${guided} ${WRITE_PREFERENCE_EN} ${WRITE_LIMIT_EN}`
 			}
 		}
 
