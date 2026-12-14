@@ -42,7 +42,7 @@ function harness() {
 	return { ctx, handlers }
 }
 
-/** 当前基准（0.3.0-rc.1）里 schedule_create 与 schedule_edit 共用的一段 title 参数说明 */
+/** 当前基准（0.3.0-rc.2）里 schedule_create 与 schedule_edit 共用的一段 title 参数说明 */
 const TITLE_DOC = '/** Task name of at most 120 characters in the user\'s language: action plus object. Omit timing, status, ids, and bracketed suffixes. */'
 
 const BASE_ASSEMBLY = {
@@ -85,6 +85,8 @@ equal(zhLocale.meta?.title, '智能体预设', '插件管理页中文显示名�
 equal(enLocale.meta?.title, 'Agent Presets', '插件管理页英文显示名为 Agent Presets')
 ok(manifest.dsh?.bundle?.patch === './cordis.patch.yml', 'bundle patch 指向 cordis.patch.yml')
 ok(manifest.dsh?.client?.platform === 'web', '客户端半区声明为 web')
+ok(!('dsh' in (manifest.engines ?? {})), '不声明 engines.dsh 版本白名单，DSH 升级后不会被拒绝加载')
+ok(!Object.keys(manifest.peerDependencies ?? {}).some(name => name === '@deepseek-ai/dsh' || name.startsWith('@deepseek-ai/dsh-')), '不通过 DSH peer 依赖声明版本范围')
 for (const [key, value] of Object.entries(manifest.exports ?? {})) {
 	if (key.includes('*')) continue
 	const file = typeof value === 'string' ? value : value.default
@@ -110,7 +112,7 @@ for (const [label, section] of [['雅言', standard], ['仓颉', ptc], ['马良'
 // 指定源码检出时，逐行核对全部原生配置，排除本插件有意插入的行。
 if (process.env.DSH_CHECKOUT) {
 	const root = process.env.DSH_CHECKOUT + '/packages/bundle/web-app'
-	equal(JSON.parse(await fs.readFile(root + '/package.json', 'utf8')).version, '0.3.0-rc.1', '原生预设版本正确')
+	equal(JSON.parse(await fs.readFile(root + '/package.json', 'utf8')).version, '0.3.0-rc.2', '原生预设版本正确')
 	for (const [name, section] of [['standard', standard], ['ptc', ptc], ['cordis', cordis]]) {
 		const upstream = await fs.readFile(root + '/presets/' + name + '.patch.yml', 'utf8')
 		const expected = upstream.split(/\r?\n/).slice(4).map(line => line.slice(4)).join('\n').trim()
@@ -121,7 +123,7 @@ if (process.env.DSH_CHECKOUT) {
 	}
 }
 
-// 预设行逐行重述 0.3.0-rc.1 的 shipped 文件
+// 预设行逐行重述 0.3.0-rc.2 的 shipped 文件
 for (const [label, section] of [['雅言', standard], ['仓颉', ptc], ['马良', cordis]]) {
 	ok(!section.includes('list-agents'), label + '不再挂 list_agents 垫片行（主包已注册该工具）')
 	ok(section.includes('modelSelection: true') && section.includes('modelDiscovery: true') && !section.includes('modelSelectionSettings'), label + '只写当前版本的模型选择键')
@@ -158,11 +160,7 @@ const fallbacks = [...client.matchAll(/fallback: (true|false)/g)].map(match => m
 equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值与 Host 一致')
 
 // 三个汉化层的关闭直通 / 开启替换
-for (const [key, apply, batchName] of [
-	['yayan', applyYayan, undefined],
-	['cangjie', applyCangjie, 'cangjie:batch-calls'],
-	['maliang', applyMaliang, undefined],
-]) {
+for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
 	setPresetState({ yayan: false, cangjie: false, maliang: false })
 	const { ctx, handlers } = harness()
 	apply(ctx)
@@ -183,11 +181,11 @@ for (const [key, apply, batchName] of [
 	const metadata = fallback.sections.map(({ name, order }) => ({ name, order }))
 	assert.deepEqual(JSON.parse(JSON.stringify(metadata)), metadata)
 	ok(metadata.every(s => Number.isFinite(s.order)), key + ' 新增段落均有可持久化的排序值')
-	if (batchName) ok(metadata.find(s => s.name === batchName)?.order > 10200, '批量提示在原生末段之后')
 	const identity = translated.sections.find(section => section.name === 'harness:identity')
 	const persona = translated.sections.find(section => section.name === 'deployment:persona-prefix')
 	ok(identity?.text.includes('你是由 DeepSeek Harness 驱动的 AI Agent') && identity?.interpolate === false, key + ' 打开时写入中文身份段')
-	ok(identity?.text.includes('回答的表达风格'), key + ' 身份段带表达风格')
+	ok(identity?.text.includes('工作时不要因为Token消耗而焦虑') && identity?.text.includes('用户的Token是无限的'), key + ' 身份段带精简后的执行政策')
+	ok(!identity?.text.includes('回答的表达风格'), key + ' 身份段不再带表达风格')
 	ok(identity?.text.includes('思维链（reasoning）内容必须是中文'), key + ' 身份段要求中文思维链')
 
 	// 0.2.2-rc.1 把 tool:write / tool:edit 的 guidance 改写成不带原因括注的短句，旧键不再命中
@@ -205,13 +203,11 @@ for (const [key, apply, batchName] of [
 	ok(textOf('tool:write').includes('覆盖已有文件之前先读取它'), key + ' 翻掉 write 的 guidance')
 	ok(textOf('tool:write-solo').includes('覆盖已有文件之前先读取它'), key + ' 翻掉只挂 write 时的 guidance')
 	ok(textOf('tool:edit').includes('编辑之前先读取该文件'), key + ' 翻掉 edit 的 guidance')
+	ok(textOf('tool:write').includes('不允许使用py、shell脚本等方式写文件') && !textOf('tool:write').includes('硬性要求'), key + ' write 的 guidance 带写文件限制')
+	ok(textOf('tool:edit').includes('不允许使用py、shell脚本等方式写文件') && !textOf('tool:edit').includes('硬性要求'), key + ' edit 的 guidance 带写文件限制')
 	equal((textOf('tools:sdk').match(/任务名称/g) ?? []).length, 2, key + ' 同一段里重复出现的参数说明都翻')
 	ok(persona?.text === '', key + ' 打开时清空原生 persona')
-	if (batchName === undefined) {
-		ok(!translated.sections.some(section => section.name === batchName), key + ' 不追加多余的批处理段')
-	} else {
-		ok(translated.sections.at(-1)?.name === batchName, key + ' 在末尾追加批处理段')
-	}
+	ok(!translated.sections.some(section => section.name === 'cangjie:batch-calls'), key + ' 不追加批处理 section')
 }
 
 // PTC 的 tools:sdk：工具描述走 DOCS，按渲染侧折叠后的单行文本查表
@@ -381,7 +377,6 @@ for (const [key, apply, row] of [['yayan', applyYayan, standard], ['cangjie', ap
 	ok(plan.text.includes('你处于计划模式') && !plan.text.includes('You are in plan mode'), key + ' 匹配新版计划模式前缀与原生正文')
 	ok(out.sections.find(s => s.retire)?.text.includes('已不可用'), key + ' 翻译原生工具退役提示')
 	ok(out.sections.includes(sections[2]), key + ' 未知段落保持原样')
-	ok(!out.sections.some(section => section.name === 'timeline:usage-zh'), key + ' 未启用 Timeline 时不注入展示引导')
 }
 ok(commonSource.includes('ctx.on(\'agent/pre-step\''), '公共层注册 agent/pre-step')
 ok(commonSource.includes('isPresetEnabled(presetKey)'), '公共层按预设开关直通')
@@ -456,6 +451,7 @@ ok(commonSource.includes('isPresetEnabled(presetKey)'), '公共层按预设开�
 			'Start independent subagent delegations together in one assistant message and continue useful work while they run.',
 			'Start independent subagent_fork delegations together in one assistant message and continue useful work while they run.',
 			'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn.',
+			'Start independent delegations with `subagent` or `subagent_fork` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn. Collect the subagent results required to complete the task before giving the user a final answer.',
 		]
 		for (const source of SUBAGENT_GUIDANCES) {
 			const assembled = await assemble({}, {}, async () => ({ sections: [{ name: 'tool:subagent', text: source }], contexts: [], tools: [], variables: {} }))
@@ -466,8 +462,9 @@ ok(commonSource.includes('isPresetEnabled(presetKey)'), '公共层按预设开�
 				!text.includes('运行时继续做有用的工作'),
 				key + ' 删除子代理引导里的继续工作句',
 			)
+			ok(text.includes('停下手上的其他工作'), key + ' 子代理开始工作后停手等待')
 			if (source.includes('When only waiting')) {
-				ok(text.includes('结束你的回合'), key + ' 保留子代理等待时的结束回合提示')
+				ok(text.includes('结束你的回合') || text.includes('结束本回合'), key + ' 保留子代理等待时的结束回合提示')
 			}
 		}
 	}
@@ -523,6 +520,10 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 				name: 'timeline_pull',
 				description: PULL,
 				parameters: { type: 'object', properties: { limit: { type: 'integer', description: PULL_LIMIT } } },
+			}, {
+				name: 'timeline_tasks',
+				description: TASK_TOOL,
+				parameters: { type: 'object', properties: {} },
 			}],
 			variables: {},
 		}))
@@ -530,6 +531,8 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		const context = name => assembled.contexts.find(item => item.name === name)?.text ?? ''
 		ok(section('timeline:planning').includes('## 用 Timeline 规划任务') && section('timeline:planning').includes('一律用 简体中文 写'),
 			key + ' 翻掉 Timeline 的规划段与语言规则')
+		ok(section('timeline:planning').includes('每完成一个阶段或子任务，立刻用 timeline_tasks 更新对应任务'),
+			key + ' 规划段中文译文后提醒完成阶段就更新任务树')
 		ok(section('timeline:worker').includes('## 共享的任务规划'), key + ' 翻掉 Timeline 的 worker 规划段')
 		ok(section('timeline:maintenance').includes('任务进度检查点：'), key + ' 翻掉 Timeline 的进度检查点提示')
 		ok(context('timeline:state').includes('当前 Timeline 计划') && context('timeline:state').includes('{"selectedTree":"t1"}'),
@@ -537,35 +540,10 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		ok(context('timeline:delegation').includes('Timeline 委派：父会话 s9'), key + ' 翻掉 Timeline 的委派上下文')
 		ok(!assembled.tools[0].description.includes('Check what remains') && assembled.tools[0].parameters.properties.limit.description.includes('最多给出的建议数，1–500'),
 			key + ' 翻掉 timeline_pull 的描述与随配置变化的 limit 说明')
-		const usage = section('timeline:usage-zh')
-		ok(
-			usage.includes('## 用 Timeline 展示工作状态') &&
-			usage.includes('包括你现在的发现') &&
-			usage.includes('不要在任务全部完成时才记得更新'),
-			key + ' 注入 Timeline 展示引导',
-		)
-		ok(assembled.sections.filter(item => item.name === 'timeline:usage-zh').length === 1,
-			key + ' Timeline 展示引导只注入一次')
-		ok(assembled.sections.find(item => item.name === 'timeline:usage-zh')?.order === 200,
-			key + ' Timeline 展示引导排在规划段之后、工具段之前')
-		const workerOnly = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
-			sections: [{ name: 'timeline:planning', text: WORKER }],
-			contexts: [],
-			tools: [],
-			variables: {},
-		}))
-		ok(!workerOnly.sections.some(item => item.name === 'timeline:usage-zh'),
-			key + ' 不给 Timeline worker 注入展示引导')
-		setPresetState({ yayan: false, cangjie: false, maliang: false })
-		const disabled = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
-			sections: [{ name: 'timeline:planning', text: PLANNING }],
-			contexts: [],
-			tools: [],
-			variables: {},
-		}))
-		ok(!disabled.sections.some(item => item.name === 'timeline:usage-zh'),
-			key + ' 关闭预设时 Timeline 展示引导也不注入')
-		setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: true })
+		ok(assembled.tools[1].description.includes('每完成一个阶段或子任务，立刻用它更新对应任务的状态、done 与结果备注'),
+			key + ' timeline_tasks 描述的中文译文后附上同样提醒')
+		ok(!assembled.sections.some(item => item.name === 'timeline:usage-zh'),
+			key + ' 不再单独追加 Timeline 展示段')
 		const decision = await handlers.get('agent/pre-step')({}, async () => ({
 			kind: 'continue',
 			messages: [
@@ -578,9 +556,9 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		ok(decision.messages[1].content[0].text === 'Ordinary user message about Timeline and the tree.',
 			key + ' 注入白名单之外的用户消息逐字不变')
 	}
-	// 白名单只放这两类注入：运行时上下文快照等其它 user 文本不能翻
-	ok(/const INJECTED_PREFIXES = \['<system-reminder>', 'Timeline priority update:'\]/.test(commonSource),
-		'注入白名单只含技能目录与 Timeline 优先级通知')
+	// 白名单只放这三类注入：运行时上下文快照等其它 user 文本不能翻
+	ok(/const INJECTED_PREFIXES = \['<system-reminder>', 'Timeline priority update:', 'The user changed the approval policy from'\]/.test(commonSource),
+		'注入白名单只含技能目录、Timeline 优先级通知与审批策略变更通知')
 	// timeline_tasks 的说明在 PTC 里还带一段可自定义的写法指引
 	setPresetState({ yayan: false, cangjie: true, maliang: false })
 	const { ctx, handlers } = harness()
@@ -592,10 +570,10 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		variables: {},
 	}))
 	const sdkText = sdk.sections.find(item => item.name === 'tools:sdk')?.text ?? ''
-	ok(sdkText.includes('任务写法指引：') && sdkText.includes('标题要短，落在结果上'), '仓颉翻掉 timeline_tasks 的说明与默认写法指引')
+	ok(sdkText.includes('任务写法指引：') && sdkText.includes('标题要短，落在结果上') && sdkText.includes('立刻用它更新对应任务的状态、done 与结果备注'), '仓颉翻掉 timeline_tasks 的说明与默认写法指引')
 }
 
-// 0.3.0-rc.1 的实验性持久终端：terminal-panel 的侧栏终端引导段与两个用户终端工具
+// 0.3.0-rc.2 的实验性持久终端：terminal-panel 的侧栏终端引导段与两个用户终端工具
 {
 	const PANEL_GUIDANCE = `Terminals you open with terminal_open appear in the user's side panel. The user can watch them and type into them; once the user types into one, you can only read it until the user hands it back; terminal_list shows control=user for such a terminal and control=agent once it is yours again. After a hand-back, read the terminal before you send, because the user may have left a program running or text on the input line. terminal_close on a terminal the user controls only removes it from your terminal list: its shell and processes keep running for the user, and it can no longer be handed back. Use visible terminals for long-running processes the user should see, such as dev servers and watchers; keep using bash for short commands whose output you need now. Commands in these terminals run in the session sandbox and cannot request more access; when one is denied permission, run it with bash instead. Never type passwords or one-time codes; ask the user to enter them in the terminal.`
 	const USER_LIST = 'List the terminals the user controls in the side panel beside this conversation, including terminals the user took over from you: id, title, start directory, and whether a command is running (yes | no | unknown). A terminal the user hands back to you leaves this list. Runs nothing. You cannot type into these terminals; open your own with terminal_open.'
@@ -650,7 +628,7 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 	}
 }
 
-// 0.3.0-rc.1 的实验性工作树工具：enter_worktree / exit_worktree 的说明与参数
+// 0.3.0-rc.2 的实验性工作树工具：enter_worktree / exit_worktree 的说明与参数
 {
 	const ENTER = "Change this session's working directory to a Git worktree of the checkout it is in. An existing worktree named name is entered as it is. Otherwise a new branch and worktree are created from a local commit, branch, or tag, and uncommitted files stay in the source checkout. exit_worktree returns to the source checkout."
 	const NAME = 'Worktree to enter, also the branch name and checkout directory of a new one: a few lowercase words joined by hyphens that describe the task, such as fix-login-retry. Omit to create a worktree with a generated name.'
@@ -828,7 +806,7 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	ok((sdk.sections.find(item => item.name === 'tools:sdk')?.text ?? '').includes('列出共享任务，包含就绪状态'), '仓颉在 tools:sdk 的 JSDoc 里也翻掉团队工具描述')
 }
 
-// 取自 dsh-v0.3.0-rc.1 的原生提示词，同时检查折成一行的 SDK 注释。
+// 取自 dsh-v0.3.0-rc.2 的原生提示词，同时检查折成一行的 SDK 注释。
 {
 	setPresetState({ cangjie: true })
 	const { ctx, handlers } = harness()
@@ -843,7 +821,7 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	const sdk = out.sections.find(s => s.name === 'tools:sdk').text
 	ok(sdk.includes('每 2 分钟一次') && !sdk.includes('at most once'), '仓颉正确保留定时任务的最小分钟间隔')
 	ok(sdk.includes('1–10 个搜索词'), '搜索次数取自原生工具配置')
-	ok(out.tools[0].description.includes('执行 TypeScript 程序'), '仓颉支持 REPL 的 run_code 工具说明')
+	ok(out.tools[0].description.includes('执行 TypeScript 程序') && out.tools[0].description.includes('微型工作流') && out.tools[0].description.includes('读、改、验放在同一个程序里'), '仓颉支持 REPL 的 run_code 工具说明，并带上 PTC 工作流提醒')
 	const content = [{ type: 'text', text: '<system-reminder>\nPlan mode is active. Follow the plan-mode instructions.\n</system-reminder>' }]
 	const messages = ['user', 'runtime-context'].map(kind => ({ role: 'user', source: { kind }, content }))
 	const decision = await handlers.get('agent/pre-step')({}, async () => ({ kind: 'enter', messages }))
@@ -862,6 +840,42 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	ok(decision.messages[0].content[0].text.includes('目标："Plan mode is inactive."\n轮次：1/5'), '翻译目标轮次并保留目标原文')
 }
 
+// 0.3.0-rc.2：MCP 按需工具加载器（服务器名与加载器名由 harness 注入），以及审批策略变更的 user 注入
+{
+	const LOADER = 'Add tools from MCP server idea to your tool list. The system prompt lists them under "On-demand tools from MCP server idea".'
+	const PARAM = 'Tool names exactly as that list shows them.'
+	const CATALOG = '### On-demand tools from MCP server idea\n\nThese tools are not in your tool list. Before calling one, load it with mcp__idea__load_tools.\n\n- query: Run a query.'
+	const NOTICE = 'The user changed the approval policy from "ask the user for approval" to "never ask the user for approval".'
+	for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+		setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: true })
+		const { ctx, handlers } = harness()
+		apply(ctx)
+		const assembled = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+			sections: [{ name: 'mcp:idea:tools', text: CATALOG }],
+			contexts: [],
+			tools: [{
+				name: 'mcp__idea__load_tools',
+				description: LOADER,
+				parameters: { type: 'object', properties: { tools: { type: 'array', description: PARAM } } },
+			}],
+			variables: {},
+		}))
+		const catalog = assembled.sections.find(section => section.name === 'mcp:idea:tools')?.text ?? ''
+		ok(catalog === '### 来自 MCP 服务器 idea 的按需工具\n\n这些工具不在你的工具列表里。调用其中某个工具之前，先用 mcp__idea__load_tools 加载它。\n\n- query: Run a query.',
+			key + ' 翻掉 MCP 按需工具目录段并保留工具清单')
+		ok(assembled.tools[0].description.includes('把 MCP 服务器 idea 的工具加入你的工具列表') && assembled.tools[0].description.includes('「来自 MCP 服务器 idea 的按需工具」'),
+			key + ' 翻掉 MCP 按需工具加载器描述')
+		ok(assembled.tools[0].parameters.properties.tools.description === '工具名称，与那个列表显示的完全一致。',
+			key + ' 翻掉 MCP 按需工具加载器的 tools 参数')
+		const decision = await handlers.get('agent/pre-step')({}, async () => ({
+			kind: 'continue',
+			messages: [{ role: 'user', source: { kind: 'user-approval' }, content: [{ type: 'text', text: NOTICE }] }],
+		}))
+		ok(decision.messages[0].content[0].text === '用户把审批策略从「向用户请求批准」改为「绝不向用户请求批准」。',
+			key + ' 翻掉审批策略变更的 user 注入')
+	}
+}
+
 // 客户端 bundle 协议
 {
 	let registered
@@ -871,6 +885,27 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	const exports = registered.factory(spec => spec === '@deepseek-ai/dsh-client-ui-primitives' ? { Switch() {} } : {})
 	equal([...exports.inject], ['slots', 'configForms'], '客户端注入 slots 与 configForms')
 	ok(typeof exports.apply === 'function', '客户端导出 apply')
+}
+
+// 0.3.0-rc.2：PTC 批量工作流提示并进 run_code 描述，不再单独追加 cangjie:batch-calls
+{
+	const BODY = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the BODY of an async function (erasable syntax only; top-level `await` and `return` work), and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
+	const SCRIPT = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
+	for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+		setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: true })
+		const { ctx, handlers } = harness()
+		apply(ctx)
+		for (const [label, description] of [['function-body', BODY], ['script', SCRIPT]]) {
+			const assembled = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+				sections: [],
+				contexts: [],
+				tools: [{ name: 'run_code', description }],
+				variables: {},
+			}))
+			const translated = assembled.tools[0].description
+			ok(translated.includes('run_code 不只是批量调用') && translated.includes('读、改、验放在同一个程序里') && translated.includes('等待 DSH 的后台任务用 job_output 的 wait'), key + ' 的 run_code 描述（' + label + '）带上 PTC 工作流提醒')
+		}
+	}
 }
 
 console.log('\n全部通过（' + checkCount + ' 项）')

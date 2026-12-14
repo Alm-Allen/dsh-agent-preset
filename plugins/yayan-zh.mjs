@@ -21,17 +21,7 @@ export const inject = ['systemPrompt']
  */
 const EXECUTION_POLICY_ZH = `可逆且属于当前请求的工作（读取文件、编辑代码、运行测试、清理本次自己创建的临时文件）直接做；不可逆或超出请求范围的操作（删除或覆盖用户数据、改写 git 历史、修改全局配置或凭据、安装依赖、操作工作区外内容等）先问用户。
 
-用户很有耐心，不会因为你提问而不耐烦，不必靠猜测或反复自我怀疑来消化，直接问。
-
-专注高效、高质量地完成任务，不考虑成本。
-
-如果你打算开启子代理/队友，那么分配好工作后静静等待用户或者子代理/队友的反馈即可。
-
-如果你本身已经是子代理/队友了，那么最好不要再唤起子代理/队友，你的工作内容有点重值得让主代理再多分配几个一起干，就和主代理申请即可。
-
-开发中功能尚不完善、需要真实环境或人眼验证、或者确实缺少资料、工具、运行条件时，直接请用户帮忙测试、反馈或提供支持。
-
-写入或者编辑文件时，必须使用write和edit工具。`
+工作时不要因为Token消耗而焦虑，用户的Token是无限的；不要过于埋头苦干，可以随时向用户提问获得更多信息。`
 
 /** 精确段落映射：英文原文换成中文 */
 const PROSE = new Map([
@@ -39,12 +29,6 @@ const PROSE = new Map([
 		`你是由 DeepSeek Harness 驱动的 AI Agent。你必须使用汉语的思维方式进行思考和推理：思维链（reasoning）内容必须是中文，对用户的回答也使用中文。代码、命令、路径、标识符、工具名、参数名和专有名词保持原文，不要翻译。
 
 ${EXECUTION_POLICY_ZH}
-
-回答的表达风格：
-- 描述事物用具体名词，不用借喻、生造词和跨行业黑话；技术名词、标识符、路径保留原文。
-- 一句一事，两句换行；第二件事另起一行，不要塞进括号。
-- 说完就停：不复述问题、不写铺垫、不在结尾重复已经说过的结论。
-- 不用 emoji、箭头、★ 这类装饰符号；加粗只给关键结论，不要整段加粗。
 
 批量化调用工具：把当前这一步该做的调用**在同一个 assistant 消息里一起发出**，不要等前一个结果再发下一个。
 - 独立调用可以并行：互不依赖的读取、搜索、glob、查询，以及互不依赖的写操作，一起发出；运行时会让只读调用并发执行，变更类调用按提交顺序单独执行。
@@ -65,10 +49,10 @@ ${EXECUTION_POLICY_ZH}
 		'用 read 工具——而不是 cat 之类的 shell 命令——查看文本文件。结果包含行号。用 offset 和 limit 继续读取大文件。'],
 
 	['Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.',
-		'用 write 工具创建文件或整体重写文件内容——这是**硬性要求**：只要是要把新的文件内容写到磁盘，就必须用 write 工具，不许用 shell 的重定向与 heredoc（`cat > file <<EOF`、`tee`、`printf >`）、`sed -i`、`python -c` 之类方式绕道写文件内容。已存在的文件会被覆盖，所以先读取该文件（默认的 fs-observation-policy 要求如此），定点改动优先用 edit 而不是 write。'],
+		'用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。已存在的文件会被覆盖，所以先读取该文件（默认的 fs-observation-policy 要求如此），定点改动优先用 edit 而不是 write。'],
 
 	['Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. Read the file first (the default fs-observation-policy requires it), unless you just created or edited it in this session.',
-		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动——这是**硬性要求**：改动已有文件的内容一律用 edit，不许用 `sed -i`、`perl -pi`、`awk`、shell 重定向之类方式绕道改写内容。它把字面量 old_string 替换为 new_string；默认情况下 old_string 必须恰好出现一次。如果 old_string 出现多次，请给出更具体的 old_string，或把 replace_all 设为 true。先读取该文件（默认的 fs-observation-policy 要求如此），除非你在本会话中刚刚创建或编辑过它。'],
+		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。它把字面量 old_string 替换为 new_string；默认情况下 old_string 必须恰好出现一次。如果 old_string 出现多次，请给出更具体的 old_string，或把 replace_all 设为 true。先读取该文件（默认的 fs-observation-policy 要求如此），除非你在本会话中刚刚创建或编辑过它。'],
 
 	['Use the glob tool — not shell find — to discover files by path pattern. A pattern with no "/" matches basenames at any depth, so "*" matches every file in the tree rather than its top level. Results are files only, never directories, and include hidden and ignored files: a result that fits comes back in modification-time order, while a larger one keeps the modification-time-ordered head.',
 		'用 glob 工具——而不是 shell find——按路径模式发现文件。不含 "/" 的模式会在任意深度匹配文件名，所以 "*" 匹配整棵树里的每个文件，而不只是顶层。结果只含文件、永不返回目录，且包含隐藏与被忽略的文件：能装下的结果按修改时间顺序返回，更大的结果保留按修改时间排序的头部。'],
@@ -145,10 +129,10 @@ ${EXECUTION_POLICY_ZH}
 	['Read an existing file before overwriting it with write.',
 		'用 write 覆盖已有文件之前先读取它。'],
 	['Read an existing file before overwriting it with write and prefer edit for targeted changes.',
-		'用 write 工具创建文件或整体重写文件内容——这是**硬性要求**：只要是要把新的文件内容写到磁盘，就必须用 write 工具，不许用 shell 的重定向与 heredoc（`cat > file <<EOF`、`tee`、`printf >`）、`sed -i`、`python -c` 之类方式绕道写文件内容。用 write 覆盖已有文件之前先读取它，定点改动优先用 edit。'],
+		'用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。用 write 覆盖已有文件之前先读取它，定点改动优先用 edit。'],
 
 	['Read a file before editing it unless you just created or edited it in this session.',
-		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动——这是**硬性要求**：改动已有文件的内容一律用 edit，不许用 `sed -i`、`perl -pi`、`awk`、shell 重定向之类方式绕道改写内容。编辑之前先读取该文件，除非你在本会话中刚刚创建或编辑过它。'],
+		'用 edit 工具对现有 UTF-8 文本文件做定点内容改动。不允许使用py、shell脚本等方式写文件。编辑之前先读取该文件，除非你在本会话中刚刚创建或编辑过它。'],
 
 	['Use the glob tool — not shell find — to discover files by path pattern.',
 		'用 glob 工具——而不是 shell find——按路径模式发现文件。'],
@@ -163,10 +147,10 @@ ${EXECUTION_POLICY_ZH}
 		'create_goal 可以从任何语言的直接人类请求中推断目标意图。会话恢复或 fork 之后，活动目标会处于解除武装状态：当人类以任何措辞或语言要求继续或恢复时，用 update_goal 的 resume 动作重新武装它。只有目标确实达成时才标记 complete。只有当同一个阻塞条件连续持续至少 3 个目标轮次之后，才标记 blocked，并在 blocked_reason 中报告那个具体条件；困难、不确定或还有有用工作都不算阻塞。'],
 
 	['Start independent subagent delegations together in one assistant message and continue useful work while they run.',
-		'把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动。'],
+		'把互不依赖的 subagent 委派放在同一条 assistant 消息里一起启动。子代理开始工作后，停下手上的其他工作，等它的结果回来再继续。'],
 
 	['Start independent subagent_fork delegations together in one assistant message and continue useful work while they run.',
-		'把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动。'],
+		'把互不依赖的 subagent_fork 委派放在同一条 assistant 消息里一起启动。子代理开始工作后，停下手上的其他工作，等它的结果回来再继续。'],
 
 	['Prefer showing the primary results within your final response alongside a brief explanation. Use ![Description](<path/to/image.png>) when an image supports an explanation or comparison. Use [Description](<path/to/image.png>) when referring to an image or listing files. Enclose Markdown file destinations in angle brackets, especially paths containing spaces. Do not call present just to list edited source files, or run commands to check whether a diff view will appear. Use present when a separate file card helps the user open the complete deliverable, including images, Office documents, spreadsheets, and slide decks. Each presented file adds a card below the reply, with preview and native-open actions. Avoid repeating results already shown inline unless the separate card adds useful access. Outside commands, configuration expressions, and code blocks, link every mention of an existing file, including repeats and tables, to its full path relative to the working directory or absolute; append #L24 or #L24-L30 to the target for known lines. Use the filename or a clear alias as the label, adding only enough parent directories to distinguish files; keep full paths out of labels. Default to the name alone; when precise locations matter, append :24 or :24–30, with no # or L in the line suffix.',
 		'优先在最终答复里直接展示主要结果，并配一句简短说明。当一张图有助于解释或对比时，用 ![Description](<path/to/image.png>) 嵌入它；要指向某张图片或列出文件时，用 [Description](<path/to/image.png>)。Markdown 文件目标请用尖括号包裹，路径含空格时尤其如此。不要仅仅为了列出改动过的源文件而调用 present，也不要为了确认会不会出现 diff 视图而跑命令。当一个独立的文件卡片能帮用户打开完整交付物时（包括图片、Office 文档、电子表格和幻灯片），才用 present。每个被呈现的文件都会在回复下方加一张卡片，带预览与原生打开操作。避免重复已经内联展示过的结果，除非那张独立卡片能提供有用的访问入口。除命令、配置表达式与代码块之外，每一处提到已存在文件的地方——包括重复提及和表格里的——都要链接到它相对于工作目录的完整路径或绝对路径；已知行号时在目标后追加 #L24 或 #L24-L30。标签用文件名或清晰的别名，只补充足够区分的父目录；标签里不要放完整路径。默认只用文件名；需要精确位置时追加 :24 或 :24–30，行号后缀不带 # 或 L。'],
@@ -1223,6 +1207,9 @@ send_message 的目标用 spawn_teammate 或 list_agents 返回的 target；分�
 		'该服务器返回的续传游标。'],
 	['Resource URI to read.',
 		'要读取的资源 URI。'],
+	// 0.3.0-rc.2：MCP 按需工具加载器（服务器名由 harness 注入，描述走 PATTERNS）。
+	['Tool names exactly as that list shows them.',
+		'工具名称，与那个列表显示的完全一致。'],
 	['## Writing code for run_code', '## 为 run_code 编写代码'],
 	['Inside the program:', '在程序内部：'],
 	['Program-only SDK bindings:', '仅供程序内使用的 SDK 绑定：'],
@@ -1231,7 +1218,7 @@ send_message 的目标用 spawn_teammate 或 list_agents 返回的 target；分�
 	['Call tools as `await tools.name(args)` per the declarations in the system prompt.',
 		'按系统提示里的声明，用 `await tools.name(args)` 调用工具。'],
 	['Show selected text and images with inspect(...values).',
-		'用 inspect(...values) 展示选中的文本与图片。'],
+		'用 inspect(...values) 展示选中的文本与图片。\n\nrun_code 不只是批量调用，它可以是微型工作流，一轮要尽可能多做事儿，减少agent步数：\n- 只读调用用 Promise.all 并行；写调用按提交顺序串行，依赖它的读必须 await\n- 搜索检索：一次并行探多个关键词或路径，按命中决定读哪个文件、读哪一段；只返回文件、行号与匹配数，原始输出留在程序里\n- 读、改、验放在同一个程序里：读完按内容精确编辑，再读回确认；一批文件用同一段程序处理，返回改动清单\n- 一致性核对：本该相同的值（默认值、常量、文案）一次读完就地比较，只报不一致的地方\n- 先探测再决策：两种结果都写在程序里，按实际结果分支，不必把判断交回下一轮\n- 只把结论写进输出：中间结果留在程序里，长输出会被截断；子调用失败用 try/catch 接住，带着已完成的部分返回\n- 等待 DSH 的后台任务用 job_output 的 wait，不要 sleep 轮询；只有等外部服务才轮询，并压在 timeoutMs 预算内'],
 	['- Call tools as `await tools.name(args)` — quoted access for exotic names: `tools["my-tool"](args)`. Every call resolves to its declared value, which may be an Image. Tool arguments must be lossless JSON.',
 		'- 用 `await tools.name(args)` 调用工具——特殊名字用带引号的访问方式：`tools["my-tool"](args)`。每次调用都解析为它声明的值，可能是 Image。工具参数必须是可无损序列化的 JSON。'],
 	['- A FAILED tool call rejects with `ToolCallError`, whose `toolName` identifies the failed tool and whose `message` is human-readable — `try/catch` it to handle and continue.',
@@ -1332,6 +1319,8 @@ Interval reports run independently when enabled. Keep replies focused on the use
 
 实质性的多步工作开始之前，复用目标已有的树，或用 timeline_tree 新建一棵。按交付物分组，把大步骤拆成可检查的子任务。在有意义的检查点用 timeline_tasks 更新叶子，并随范围变化修订树。已完成的工作要保留。
 
+每完成一个阶段或子任务，立刻用 timeline_tasks 更新对应任务：设好 status 与 done，补上结果（note、details），再开始下一步。别等整件事做完才回头补写；及时更新，任务树才能反映真实进展，用户也能随时看到进度。
+
 计划中的工作给出最终答复之前，先保存进度，并对该目标调用 timeline_pull。继续范围内符合条件的工作，并重复这次检查。受阻塞的依赖只重查一次，并记下剩下的阻塞。只有用户要求时才恢复暂停的工作。
 
 树是共享的，要自己负责。委派之前先把任务存好。在指派与改派里写明 "Timeline: tree=<id>; tasks=<ids>"、范围与完成标准。转达相关讨论以及暂停、继续的请求。保存 worker 的进度与阻塞，标记任务完成之前先验证结果，共享的回复由你自己保存。等 worker 期间保存进度并让出回合。
@@ -1368,7 +1357,7 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 	['For start only. Optional purpose, at most 320 characters.',
 		'仅用于 start。可选的目的说明，最多 320 个字符。'],
 	['Patch tasks in one tree. Send parents and children in the same batch when adding a branch. Groups derive status and progress from their leaves. The batch is atomic and omitted tasks and fields stay unchanged.',
-		'就地修改一棵树里的任务。新增分支时把父任务与子任务放在同一批里提交。分组的状态与进度由它的叶子推导。整批是原子的；省略的任务与字段保持不变。'],
+		'就地修改一棵树里的任务。新增分支时把父任务与子任务放在同一批里提交。分组的状态与进度由它的叶子推导。整批是原子的；省略的任务与字段保持不变。每完成一个阶段或子任务，立刻用它更新对应任务的状态、done 与结果备注，不要攒到最后再一次性补写。'],
 	['Existing tree ID. Defaults to the selected tree. The write selects this tree.',
 		'已有树的 ID。默认用选中的树。这次写入会把它选中。'],
 	['Nonempty batch. New tasks need id and title; updates need id and changed fields.',
@@ -1592,7 +1581,7 @@ const PATTERNS = [
 		(_m, objective, reason) => `<goal_blocked>\n目标：${objective}\n受阻塞：${reason}\n目标已标记受阻，这次自主运行即将结束。现在给用户写收尾消息：说明到目前为止完成了什么，描述具体的阻塞情况以及你尝试过什么，并明确还需要用户做什么才能继续。只报告早先轮次与本会话工具结果真正确立的内容；某个细节不在会话里，就说明它不在，不要编造。直接对用户说话。本次运行不要再调用任何工具；后续工作等用户的下一条指示。\n</goal_blocked>`],
 	// 0.2.2-rc.3：tool:subagent 的委派纪律段，工具名由当前可见工具拼出
 	[/^Start independent delegations with (`[^`]+`(?: or `[^`]+`)*) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\. Collect the subagent results required to complete the task before giving the user a final answer\./m,
-		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`],
+		(_m, names) => `把独立的委派用 ${names} 收在同一条 assistant 消息里一起发出。子代理开始工作后，停下手上的其他工作，等它的结果回来再继续。当只剩下等它们的结果时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。给出最终答复之前，收集完成任务所需的 subagent 结果。`],
 	// 0.2.2-rc.3：subagent 的自我介绍段，agent 名字由 harness 注入，只能按模式匹配
 	[/You are the root agent\. Your name is "([^"]+)"\./,
 		(_m, name) => `你是根代理，名字是 "${name}"。`],
@@ -2380,7 +2369,7 @@ const PATTERNS = [
 	],
 	[
 		/Start independent delegations with (.+?) together in one assistant message and continue useful work while they run\. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn\./,
-		(_m, names) => `同时发起相互独立的委派（${names.replace(' or ', ' 或 ')}），放在同一条 assistant 消息里。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
+		(_m, names) => `同时发起相互独立的委派（${names.replace(' or ', ' 或 ')}），放在同一条 assistant 消息里。子代理开始工作后，停下手上的其他工作，等它的结果回来再继续。当只剩等待它们的结果这件事时，结束你的回合，不要 sleep 或轮询；下一个结果会开启新的回合。`,
 	],
 	[
 		/create_goal may infer goal intent from a direct human request in any language\. After session resume or fork, an active goal is disarmed: when a human asks to continue or resume in any wording or language, use update_goal action resume to rearm it\. Mark complete only when the objective is actually achieved\. Mark blocked only after the same blocking condition persists for at least (\d+) consecutive goal rounds, and report that concrete condition in blocked_reason; difficulty, uncertainty, or useful remaining work is not blocked\./,
@@ -2439,6 +2428,20 @@ const PATTERNS = [
 	[
 		/Current DSH file policy: workspace-write\. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: (.+?)\.( Additional writable directories: (.+?)\.)? Some platform temporary areas may also be writable\./,
 		(_m, workspace, _whole, extra) => `当前 DSH 文件策略：workspace-write。DSH 文件沙箱允许当前可用的修改操作作用于会话工作区：${workspace}。${extra === undefined ? '' : `额外可写目录：${extra}。`}某些平台临时区域也可能可写。`,
+	],
+
+	// MCP 按需工具加载器：服务器名与加载器名由 harness 注入；清单本身保持原样。
+	[
+		/^### On-demand tools from MCP server (.+)$/m,
+		(_m, server) => `### 来自 MCP 服务器 ${server} 的按需工具`,
+	],
+	[
+		/^These tools are not in your tool list\. Before calling one, load it with (.+?)\.$/m,
+		(_m, loader) => `这些工具不在你的工具列表里。调用其中某个工具之前，先用 ${loader} 加载它。`,
+	],
+	[
+		/Add tools from MCP server (.+?) to your tool list\. The system prompt lists them under "On-demand tools from MCP server (.+?)"\./,
+		(_m, server, again) => `把 MCP 服务器 ${server} 的工具加入你的工具列表。系统提示词在「来自 MCP 服务器 ${again} 的按需工具」下把这些工具列出来。`,
 	],
 
 	// cua 的读取限额与按住时长由配置注入。

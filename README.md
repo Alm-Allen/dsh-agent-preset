@@ -63,9 +63,9 @@ dsh plugin --profile web remove @alm-allen/dsh-yinyu-preset
 
 ## 兼容性
 
-只支持 **DSH 0.3.0-rc.1**，对应源码标签 `dsh-v0.3.0-rc.1`（`bb6cdc3826`）。升级时请按安装包版本切到对应标签，再比较 `standard`、`ptc`、`cordis` 的原生预设。聊天和极简模式保持原样。
+当前基准是 **DSH 0.3.0-rc.2**，对应源码标签 `dsh-v0.3.0-rc.2`（`3c8592f541`）。`package.json` 不声明 `engines.dsh` 版本白名单，也没有 DSH 的 `peerDependencies`，DSH 升级后插件仍会加载；但预设覆盖与译文仍按当前基准核对，升级时请按安装包版本切到对应标签，再比较 `standard`、`ptc`、`cordis` 的原生预设。聊天和极简模式保持原样。
 
-新版 DSH 会保存每个系统提示词段的排序值。插件补写身份段时沿用原生顺序，仓颉的批量调用指引排在原生段落之后。`plugins/native-text.mjs` 收录这一版新增的通用和 PTC 词条。汉化范围是 DSH 原生提示词、工具说明和内置技能目录。
+新版 DSH 会保存每个系统提示词段的排序值。插件补写身份段时沿用原生顺序，PTC 的批量工作流提醒直接附在 `run_code` 工具描述的译文里。`plugins/native-text.mjs` 收录这一版新增的通用和 PTC 词条。汉化范围是 DSH 原生提示词、工具说明和内置技能目录。
 
 插件还会在 bundle 层把 `dsh-web-app` 挂的 `@deepseek-ai/dsh-harness-dev-context` 整行禁用（`cordis.patch.yml` 顶层的 `- id: harness-dev-context` 两行）：它注册的检出目录说明、Web GUI 定位与改产物须知两段 section，以及检出路径与 GUI URL 两条运行时上下文，都与汉化无关。要恢复，删掉那两行。
 
