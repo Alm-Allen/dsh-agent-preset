@@ -1,7 +1,7 @@
 {
   "name": "@alm-allen/dsh-agent-preset",
-  "version": "2026.12.14",
-  "description": "智能体预设：把雅言、仓颉、马良三个 DSH Agent 预设汉化层合并成一个插件；插件管理页分别启停，默认关闭时保持原生预设。",
+  "version": "2026.12.15",
+  "description": "智能体预设：把雅言、仓颉、马良三个 DSH Agent 预设汉化层合并成一个插件；开关只控制是否汉化，关闭时保留英文原文并生效英文行为优化提示词。",
   "type": "module",
   "license": "MIT",
   "repository": {

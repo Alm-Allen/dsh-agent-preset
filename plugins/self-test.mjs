@@ -159,7 +159,7 @@ const client = await read('plugins/client.js')
 const fallbacks = [...client.matchAll(/fallback: (true|false)/g)].map(match => match[1])
 equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值与 Host 一致')
 
-// 三个汉化层的关闭直通 / 开启替换
+// 三个汉化层的关闭时英文自有提示词 / 开启替换
 for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
 	setPresetState({ yayan: false, cangjie: false, maliang: false })
 	const { ctx, handlers } = harness()
@@ -169,7 +169,13 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 	assert.equal(typeof assemble, 'function', key + ' 注册 assemble')
 	assert.equal(typeof preStep, 'function', key + ' 注册 pre-step')
 	const untouched = await assemble({}, {}, async () => BASE_ASSEMBLY)
-	ok(untouched === BASE_ASSEMBLY, key + ' 关闭时原样直通')
+	const closedIdentity = untouched.sections.find(section => section.name === 'harness:identity')
+	const closedPersona = untouched.sections.find(section => section.name === 'deployment:persona-prefix')
+	ok(untouched !== BASE_ASSEMBLY && closedIdentity?.text.startsWith(BASE_ASSEMBLY.sections[0].text), key + ' 关闭时保留原生英文身份段并追加自有提示词')
+	ok(closedIdentity?.text.includes('Reply body text and tool-call descriptions must be in Chinese.'), key + ' 关闭时身份段带英文语言要求')
+	ok(closedIdentity?.text.includes('Do reversible work that is part of the current request') && closedIdentity?.text.includes("the user's tokens are unlimited"), key + ' 关闭时身份段带英文执行政策')
+	ok((key === 'cangjie') === !closedIdentity?.text.includes('Batch tool calls:'), key + ' 关闭时批量调用说明只贴到雅言与马良')
+	ok(closedPersona?.text === 'You are a coding agent powered by the {{model}} model.', key + ' 关闭时原生 persona 原样保留')
 	const untouchedStep = { kind: 'continue', messages: [] }
 	const stepResult = await preStep({}, async () => untouchedStep)
 	ok(stepResult === untouchedStep, key + ' 关闭时 pre-step 原样直通')
@@ -187,6 +193,8 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 	ok(identity?.text.includes('工作时不要因为Token消耗而焦虑') && identity?.text.includes('用户的Token是无限的'), key + ' 身份段带精简后的执行政策')
 	ok(!identity?.text.includes('回答的表达风格'), key + ' 身份段不再带表达风格')
 	ok(identity?.text.includes('思维链（reasoning）内容必须是中文'), key + ' 身份段要求中文思维链')
+	ok(identity?.text.includes('对用户的回答以及工具调用描述也使用中文'), key + ' 身份段要求中文回复与工具调用描述')
+	ok(!identity?.text.includes('Reply body text and tool-call descriptions must be in Chinese.'), key + ' 打开时不混入英文自有提示词')
 
 	// 0.2.2-rc.1 把 tool:write / tool:edit 的 guidance 改写成不带原因括注的短句，旧键不再命中
 	const guidanceAssembly = {
@@ -208,6 +216,111 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 	equal((textOf('tools:sdk').match(/任务名称/g) ?? []).length, 2, key + ' 同一段里重复出现的参数说明都翻')
 	ok(persona?.text === '', key + ' 打开时清空原生 persona')
 	ok(!translated.sections.some(section => section.name === 'cangjie:batch-calls'), key + ' 不追加批处理 section')
+}
+
+// 关闭汉化时：只贴英文自有行为提示词，其余原文逐字透传
+{
+	const WRITE_DESC = 'Create or fully replace a UTF-8 text file.'
+	const EDIT_DESC = 'Edit an existing UTF-8 text file by replacing literal text.'
+	const WRITE_GUIDE = 'Read an existing file before overwriting it with write and prefer edit for targeted changes.'
+	const WRITE_SOLO = 'Read an existing file before overwriting it with write.'
+	const EDIT_GUIDE = 'Read a file before editing it unless you just created or edited it in this session.'
+	const SUBAGENT_LONG = 'Start independent delegations with `subagent` or `subagent_fork` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8. When only waiting for their results remains, end your turn instead of sleeping or polling; the next result starts a new turn. Collect the subagent results required to complete the task before giving the user a final answer.'
+	const SUBAGENT_SHORT = 'Start independent subagent delegations together in one assistant message and continue useful work while they run.'
+	const PLANNING = `## Task planning with Timeline\n\nBefore substantive multi-step work, reuse the goal's tree or start one with timeline_tree. Group work by deliverable and split large steps into checkable child tasks. Use timeline_tasks at meaningful checkpoints to update leaves and revise the tree as scope changes. Preserve completed work.\n\nBefore a final answer on planned work, save progress and call timeline_pull for that goal. Continue eligible work in scope and repeat the check. Recheck blocked dependencies once and record remaining blockers. Resume paused work only at the user's request.`
+	const WORKER = '## Shared task planning\nThe manager owns the shared Timeline tree.'
+	const TASK_TOOL = 'Patch tasks in one tree. Send parents and children in the same batch when adding a branch. Groups derive status and progress from their leaves. The batch is atomic and omitted tasks and fields stay unchanged.\n\nTask writing guidance:\nUse short, outcome-based titles.'
+	const BODY = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the BODY of an async function (erasable syntax only; top-level `await` and `return` work), and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
+	const SCRIPT = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
+	const READ = 'Read a UTF-8 text file and return line-numbered content.'
+	const EN_REPLY = 'Reply body text and tool-call descriptions must be in Chinese.'
+	const EN_POLICY = 'Do reversible work that is part of the current request'
+	const EN_TOKENS = "the user's tokens are unlimited"
+	const EN_WRITE = 'Do not write files using Python, shell scripts, or similar methods.'
+	const EN_WAIT = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
+	const EN_TIMELINE_PLAN = 'After finishing each phase or subtask, immediately update the matching task with timeline_tasks'
+	const EN_TIMELINE_TASKS = "After finishing each phase or subtask, immediately use it to update that task's status, done, and result note"
+	const EN_RUN_CODE = 'run_code is not just for batching calls'
+	const EN_BATCH = 'Batch tool calls: issue the calls needed for the current step together in one assistant message'
+	for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+		setPresetState({ yayan: false, cangjie: false, maliang: false })
+		const { ctx, handlers } = harness()
+		apply(ctx)
+		const assembled = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+			sections: [
+				{ name: 'harness:identity', text: BASE_ASSEMBLY.sections[0].text },
+				{ name: 'deployment:persona-prefix', text: 'You are a coding agent powered by the {{model}} model.' },
+				{ name: 'tool:write', text: WRITE_GUIDE },
+				{ name: 'tool:write-solo', text: WRITE_SOLO },
+				{ name: 'tool:edit', text: EDIT_GUIDE },
+				{ name: 'tool:subagent', text: SUBAGENT_LONG },
+				{ name: 'tool:subagent-short', text: SUBAGENT_SHORT },
+				{ name: 'timeline:planning', text: PLANNING },
+				{ name: 'timeline:worker', text: WORKER },
+				{ name: 'other:custom', text: 'Third-party prompt left unchanged.' },
+			],
+			contexts: [{ name: 'team:identity', text: 'You are the Team Lead named "lead".' }],
+			tools: [
+				{ name: 'read', description: READ, parameters: { type: 'object', properties: {} } },
+				{ name: 'write', description: WRITE_DESC, parameters: { type: 'object', properties: {} } },
+				{ name: 'edit', description: EDIT_DESC, parameters: { type: 'object', properties: { old_string: { type: 'string', description: 'Exact text to replace.' } } } },
+				{ name: 'timeline_tasks', description: TASK_TOOL, parameters: { type: 'object', properties: {} } },
+				{ name: 'run_code', description: BODY, parameters: { type: 'object', properties: {} } },
+				{ name: 'run_code_script', description: SCRIPT, parameters: { type: 'object', properties: {} } },
+			],
+			variables: {},
+		}))
+		const section = name => assembled.sections.find(item => item.name === name)?.text ?? ''
+		const tool = name => assembled.tools.find(item => item.name === name)?.description ?? ''
+		const identity = section('harness:identity')
+		ok(identity.startsWith(BASE_ASSEMBLY.sections[0].text) && identity.includes(EN_REPLY) && identity.includes(EN_POLICY) && identity.includes(EN_TOKENS) && assembled.sections.find(item => item.name === 'harness:identity')?.interpolate === false,
+			key + ' 关闭时在原生英文身份段后追加英文语言要求与执行政策并钉 interpolate: false')
+		ok((key === 'cangjie') === !identity.includes(EN_BATCH), key + ' 关闭时仅雅言与马良追加英文批量调用说明')
+		ok(!identity.includes('你是由 DeepSeek Harness'), key + ' 关闭时身份段不出现中文')
+		ok(section('deployment:persona-prefix') === 'You are a coding agent powered by the {{model}} model.', key + ' 关闭时 persona 原样透传')
+		ok(section('tool:write').includes(WRITE_GUIDE) && section('tool:write').includes(EN_WRITE) && section('tool:edit').includes(EDIT_GUIDE) && section('tool:edit').includes(EN_WRITE) && section('tool:write-solo').includes(EN_WRITE),
+			key + ' 关闭时 write/edit 的 guidance 贴入英文写文件限制')
+		ok(section('tool:subagent').includes(EN_WAIT) && !section('tool:subagent').includes('continue useful work while they run') && section('tool:subagent').includes('When only waiting'),
+			key + ' 关闭时子代理引导删掉继续工作句并补英文停手等待句')
+		ok(section('tool:subagent-short').includes(EN_WAIT) && !section('tool:subagent-short').includes('continue useful work'), key + ' 关闭时短版子代理引导同样改成等待句')
+		ok(section('timeline:planning').includes(EN_TIMELINE_PLAN) && section('timeline:planning').includes('Preserve completed work.') && !section('timeline:worker').includes(EN_TIMELINE_PLAN),
+			key + ' 关闭时 Timeline 规划段贴入英文更新提醒，worker 段原样')
+		ok(tool('read') === READ && tool('write').includes(EN_WRITE) && tool('write').startsWith('Create or fully replace a UTF-8 text file.') && tool('edit').includes(EN_WRITE) && tool('edit').startsWith('Edit an existing UTF-8 text file by replacing literal text.'),
+			key + ' 关闭时工具描述只改 write/edit，其他原文透传')
+		ok(tool('timeline_tasks').includes(EN_TIMELINE_TASKS) && tool('timeline_tasks').includes('The batch is atomic and omitted tasks and fields stay unchanged.') && tool('timeline_tasks').includes('Task writing guidance:'),
+			key + ' 关闭时 timeline_tasks 描述贴入英文更新提醒')
+		ok(tool('run_code').includes(EN_RUN_CODE) && !tool('run_code').includes('读、改、验放在同一个程序里') && tool('run_code').startsWith('Execute a TypeScript program against the available tools.'), key + ' 关闭时 run_code 的 function-body 描述贴入英文批量工作流提醒')
+		ok(tool('run_code_script').includes(EN_RUN_CODE) && tool('run_code_script').startsWith('Execute a TypeScript program against the available tools.'), key + ' 关闭时 run_code 的 script 描述贴入英文批量工作流提醒')
+		ok(assembled.tools.find(item => item.name === 'edit')?.parameters.properties.old_string.description === 'Exact text to replace.', key + ' 关闭时参数说明原样透传')
+		ok(section('other:custom') === 'Third-party prompt left unchanged.', key + ' 关闭时未知段落原样透传')
+		ok(assembled.contexts[0].text === 'You are the Team Lead named "lead".', key + ' 关闭时 contexts 原样透传')
+		const step = await handlers.get('agent/pre-step')({}, async () => ({
+			kind: 'continue',
+			messages: [{ role: 'user', content: [{ type: 'text', text: '<system-reminder>\nSkill description in English.\n</system-reminder>' }] }],
+		}))
+		ok(step.messages[0].content[0].text === '<system-reminder>\nSkill description in English.\n</system-reminder>', key + ' 关闭时 pre-step 注入消息原样透传')
+	}
+	// 仓颉 PTC：tools:sdk 里的 JSDoc 同样贴入英文提示词，其余原文保留
+	{
+		setPresetState({ yayan: false, cangjie: false, maliang: false })
+		const { ctx, handlers } = harness()
+		applyCangjie(ctx)
+		const sdkOut = await handlers.get('system-prompt/assemble')({}, {}, async () => ({
+			sections: [{ name: 'tools:sdk', text: `/** ${WRITE_DESC} */\n/** ${TASK_TOOL} */\n/** ${BODY} */\n/** ${READ} */` }],
+			contexts: [], tools: [], variables: {},
+		}))
+		const sdkText = sdkOut.sections.find(item => item.name === 'tools:sdk')?.text ?? ''
+		ok(sdkText.includes(EN_WRITE) && sdkText.includes(EN_TIMELINE_TASKS) && sdkText.includes(EN_RUN_CODE) && sdkText.includes('/** ' + READ + ' */'),
+			'仓颉关闭时 tools:sdk 的 JSDoc 贴入英文提示词并保留其余原文')
+	}
+	// 关闭时英文工具提示词也必须穿过装配层（原始 provider schema 会覆盖瀑布里的 tools）
+	{
+		setPresetState({ yayan: false, cangjie: false, maliang: false })
+		const wiring = assemblingHarness([{ name: 'write', description: WRITE_DESC, parameters: { type: 'object', properties: {} } }])
+		applyYayan(wiring.ctx)
+		const wrappedOut = await wiring.service.assemble()
+		ok(wrappedOut.tools[0].description.includes(EN_WRITE), '关闭时英文工具提示词穿过装配层')
+	}
 }
 
 // PTC 的 tools:sdk：工具描述走 DOCS，按渲染侧折叠后的单行文本查表
@@ -326,7 +439,7 @@ for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['
 		const identity = refreshed.contexts.find(entry => entry.name === 'team:identity')
 		ok(/[\u4e00-\u9fff]/.test(identity?.text ?? ''), key + ' 的 context 翻译穿过 refreshContext')
 		ok(refreshed.contexts.some(entry => entry.name === 'working-directory:current'), key + ' 不增删 context，只改文本')
-		// 两阶段必须是同一份文本：不同就会让运行时上下文快照每步重发
+		// 初步投影和最终提交都使用同一份译文
 		const assembledIdentity = assembled.contexts.find(entry => entry.name === 'team:identity')
 		ok(assembledIdentity.text === identity.text, key + ' 的 assemble 与 refreshContext 文本逐字一致')
 	}
@@ -513,7 +626,6 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 			sections: [
 				{ name: 'timeline:planning', text: PLANNING },
 				{ name: 'timeline:worker', text: WORKER },
-				{ name: 'timeline:maintenance', text: MAINTENANCE },
 			],
 			contexts: [{ name: 'timeline:state', text: STATE }, { name: 'timeline:delegation', text: DELEGATION }],
 			tools: [{
@@ -534,7 +646,6 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 		ok(section('timeline:planning').includes('每完成一个阶段或子任务，立刻用 timeline_tasks 更新对应任务'),
 			key + ' 规划段中文译文后提醒完成阶段就更新任务树')
 		ok(section('timeline:worker').includes('## 共享的任务规划'), key + ' 翻掉 Timeline 的 worker 规划段')
-		ok(section('timeline:maintenance').includes('任务进度检查点：'), key + ' 翻掉 Timeline 的进度检查点提示')
 		ok(context('timeline:state').includes('当前 Timeline 计划') && context('timeline:state').includes('{"selectedTree":"t1"}'),
 			key + ' 翻掉 turn-start 状态段并保留其中的 JSON')
 		ok(context('timeline:delegation').includes('Timeline 委派：父会话 s9'), key + ' 翻掉 Timeline 的委派上下文')
@@ -555,6 +666,94 @@ The manager owns the shared Timeline tree. At milestones, blockers, and completi
 			key + ' 翻掉 Timeline 注入的优先级通知')
 		ok(decision.messages[1].content[0].text === 'Ordinary user message about Timeline and the tree.',
 			key + ' 注入白名单之外的用户消息逐字不变')
+	}
+	// 复现原生时序，Timeline 在 pre-step 后才更新本步计数
+	for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+		const { ctx, handlers } = harness()
+		const disposers = []
+		ctx.effect = effect => disposers.push(effect())
+		const stable = { name: 'working-directory:current', text: 'test directory' }
+		const contexts = session => [stable, { name: 'timeline:maintenance', text: session.reminder, interpolate: false }]
+		const refresh = (assembly, { session }) => ({ ...assembly, contexts: contexts(session) })
+		const service = { refreshContext: refresh }
+		Object.defineProperty(ctx, 'systemPrompt', { get: () => new Proxy(service, {
+			get(target, prop) { return prop === Symbol.for('cordis.original') ? target : target[prop] },
+		}) })
+		// 另一个预设先挂在同一服务上，不能抢先翻译本会话的提醒
+		const another = harness().ctx
+		another.systemPrompt = ctx.systemPrompt
+		another.effect = ctx.effect
+		const applyAnother = key === 'yayan' ? applyCangjie : applyYayan
+		applyAnother(another)
+		const wrapped = service.refreshContext
+		apply(ctx)
+		ok(service.refreshContext === wrapped, key + ' 同一 Cordis 服务的不同代理共用刷新包装')
+		const committed = handlers.get('session/event')
+		const toolsResult = handlers.get('tools/result')
+		const user = { id: 'original', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: MAINTENANCE }] }
+		const original = Object.freeze([user])
+		const nextStep = async (agent, reminder, { turn = 1, commit = true, reject = false } = {}) => {
+			const { session } = agent
+			const signal = session.signal
+			const context = { agent, session, signal }
+			const assembly = await handlers.get('system-prompt/assemble')({}, { ...context, toolStep: {} }, async () => ({
+				...BASE_ASSEMBLY, contexts: contexts(session),
+			}))
+			assert.deepEqual(assembly.contexts.filter(entry => entry.text), [stable])
+			const decision = await handlers.get('agent/pre-step')({ agent, signal, turn }, async () => reject
+				? { kind: 'reject' }
+				: { kind: 'enter', messages: original, startsRequestSeries: true })
+			if (reject) return decision.kind
+			assert.equal(decision.startsRequestSeries, true)
+			assert.deepEqual(decision.messages, original)
+			session.reminder = reminder
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const final = service.refreshContext(assembly, context)
+				assert.deepEqual(final.contexts.filter(entry => entry.text), [stable])
+			}
+			assert.equal(decision.messages[0], user)
+			assert.ok(decision.messages.length <= 2)
+			const notice = decision.messages[1]
+			if (notice && commit) committed(session, { type: 'user/message', seq: ++session.seq, data: notice })
+			return notice
+		}
+		for (const chinese of [false, true]) {
+			setPresetState({ yayan: !chinese, cangjie: !chinese, maliang: !chinese, [key]: chinese })
+			const label = `${key} ${chinese ? '中文' : '英文'}`
+			const agent = { session: { signal: new AbortController().signal, reminder: '', seq: 0 } }
+			const other = { session: { signal: new AbortController().signal, reminder: '', seq: 0 } }
+			ok(!await nextStep(agent, ''), label + ' 未到阈值没有进度提醒')
+			const first = await nextStep(agent, MAINTENANCE)
+			ok(first.source.kind === 'timeline-maintenance' && first.source.form === 'notice' && first.source.summary && first.role === 'user',
+				label + ' 达标当步单独提交 Timeline 通知，重试不重复')
+			const body = first.content[0].text
+			ok(chinese ? body.includes('任务进度检查点：') : body === `<system-reminder>\n${MAINTENANCE}\n</system-reminder>`,
+				label + ' 进度提醒使用当前预设语言')
+			toolsResult({ agent, name: 'timeline_tasks' }, { isError: true })
+			ok(!await nextStep(agent, MAINTENANCE), label + ' 更新失败且提醒持续有效时不重复发送')
+			ok((await nextStep(other, MAINTENANCE)).id !== first.id, label + ' 不同会话的提醒独立')
+			committed(agent.session, { surfaceOp: { op: 'replace' }, sourceEventSeqs: [agent.session.seq] })
+			ok(await nextStep(agent, MAINTENANCE), label + ' 压缩移除仍有效的提醒后补发')
+			toolsResult({ agent, name: 'timeline_tasks' }, { isError: false })
+			ok(await nextStep(agent, MAINTENANCE), label + ' 阈值为一步时更新成功后可再次触发')
+			ok(!await nextStep(agent, ''), label + ' 提醒撤销时无需任何清除消息')
+			ok(await nextStep(agent, MAINTENANCE, { commit: false }) && await nextStep(agent, MAINTENANCE),
+				label + ' 未提交的候选提醒不影响下步')
+			ok(await nextStep(agent, MAINTENANCE, { turn: 2 }), label + ' 新回合独立提醒')
+			equal(await nextStep(agent, MAINTENANCE, { reject: true }), 'reject', label + ' 拒绝步骤保持原决定')
+			const controller = new AbortController()
+			const session = { signal: controller.signal, reminder: MAINTENANCE }
+			const context = { agent: { session }, session, signal: controller.signal }
+			const assembly = await handlers.get('system-prompt/assemble')({}, { ...context, toolStep: {} }, async () => ({
+				...BASE_ASSEMBLY, contexts: contexts(session),
+			}))
+			const decision = await handlers.get('agent/pre-step')({ ...context, turn: 1 }, async () => ({ kind: 'enter', messages: original }))
+			controller.abort()
+			service.refreshContext(assembly, context)
+			equal(decision.messages, original, label + ' 请求准备阶段取消时不追加进度提醒')
+		}
+		for (const dispose of disposers) dispose()
+		ok(service.refreshContext === refresh, key + ' Cordis 服务代理变化时仍可还原刷新方法')
 	}
 	// 白名单只放这三类注入：运行时上下文快照等其它 user 文本不能翻
 	ok(/const INJECTED_PREFIXES = \['<system-reminder>', 'Timeline priority update:', 'The user changed the approval policy from'\]/.test(commonSource),

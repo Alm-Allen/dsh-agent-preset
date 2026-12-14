@@ -23,10 +23,15 @@ const EXECUTION_POLICY_ZH = `可逆且属于当前请求的工作（读取文件
 
 工作时不要因为Token消耗而焦虑，用户的Token是无限的；不要过于埋头苦干，可以随时向用户提问获得更多信息。`
 
+/** 共用执行政策的英文版：关闭汉化时与中文版一样始终生效。 */
+const EXECUTION_POLICY_EN = `Do reversible work that is part of the current request (reading files, editing code, running tests, cleaning up temporary files you created in this session) directly; for irreversible or out-of-scope operations (deleting or overwriting user data, rewriting git history, modifying global configuration or credentials, installing dependencies, operating on content outside the workspace, etc.), ask the user first.
+
+Do not worry about token consumption while working — the user's tokens are unlimited; do not just bury yourself in work, and feel free to ask the user for more information at any time.`
+
 /** 精确段落映射：英文原文换成中文 */
 const PROSE = new Map([
 	['You are an AI agent powered by DeepSeek Harness.',
-		`你是由 DeepSeek Harness 驱动的 AI Agent。你必须使用汉语的思维方式进行思考和推理：思维链（reasoning）内容必须是中文，对用户的回答也使用中文。代码、命令、路径、标识符、工具名、参数名和专有名词保持原文，不要翻译。
+		`你是由 DeepSeek Harness 驱动的 AI Agent。你必须使用汉语的思维方式进行思考和推理：思维链（reasoning）内容必须是中文，对用户的回答以及工具调用描述也使用中文。代码、命令、路径、标识符、工具名、参数名和专有名词保持原文，不要翻译。
 
 ${EXECUTION_POLICY_ZH}
 
@@ -127,7 +132,7 @@ ${EXECUTION_POLICY_ZH}
 		'用 read 工具——而不是 cat 之类的 shell 命令——查看文本文件。用 offset 和 limit 继续读取大文件。'],
 
 	['Read an existing file before overwriting it with write.',
-		'用 write 覆盖已有文件之前先读取它。'],
+		'用 write 覆盖已有文件之前先读取它。不允许使用py、shell脚本等方式写文件。'],
 	['Read an existing file before overwriting it with write and prefer edit for targeted changes.',
 		'用 write 工具创建文件或整体重写文件内容。不允许使用py、shell脚本等方式写文件。用 write 覆盖已有文件之前先读取它，定点改动优先用 edit。'],
 
@@ -2463,4 +2468,5 @@ export const apply = createZhLayer({
 	prose: PROSE,
 	patterns: PATTERNS,
 	planMode: { en: PLAN_MODE_EN, zh: PLAN_MODE_ZH },
+	executionPolicyEn: EXECUTION_POLICY_EN,
 })

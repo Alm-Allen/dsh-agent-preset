@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Yayan, Cangjie and Maliang in one plugin, with per-preset switches on the plugin page."
+    "description": "Yayan, Cangjie and Maliang in one plugin; the switches only control translation, while behavior guidance is always active."
   }
 }

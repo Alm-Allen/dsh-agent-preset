@@ -1,7 +1,7 @@
 # @alm-allen/dsh-agent-preset：三个预设共用一个 bundle。
 # 顶层 agent-preset 行提供插件管理页上的三个开关。三个汉化预设 override 始终存在，
-# 但汉化层由 agent-preset 的配置决定是否生效。
-# 默认：三个开关关闭，预设只在「禁用 time-context」这一点上与原生出货不同。
+# 但开关只控制是否汉化；行为优化提示词在关闭时也用英文生效，其余原文透传。
+# 默认：三个开关关闭，预设除「禁用 time-context」外还带英文行为优化提示词。
 #
 # 以 dsh-v0.3.0-rc.2 为基准，在 persona 后挂载汉化与检出目录遮蔽，并禁用 time-context。
 # 升级 dsh 后要重新对照 presets/*.patch.yml，差异点见 文档/机制/双版本兼容.md。

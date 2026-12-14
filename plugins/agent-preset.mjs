@@ -5,10 +5,10 @@ import { PRESET_DEFAULTS, PRESET_KEYS, setPresetState } from './preset-state.mjs
 export const name = 'agent-preset'
 
 /**
- * 插件管理页上的三个开关。
+ * 插件管理页上的三个开关，只控制各自预设是否汉化。
  *
- * 三份汉化层默认关闭，关闭时预设保持原生出货内容。
- * 字段必须保持 volatile：Loader 才会在设置写入后原地更新运行中的引用并通知本插件，
+ * 开关关闭（默认）时不做翻译，仍生效英文行为优化提示词与英文版中文回复要求，其余原文透传；
+ * 打开时写入中文译文。字段必须保持 volatile：Loader 才会在设置写入后原地更新运行中的引用并通知本插件，
  * 无需重载整个 bundle。
  */
 export const Config = z.object({

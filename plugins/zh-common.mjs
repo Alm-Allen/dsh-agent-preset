@@ -13,6 +13,26 @@ const IDENTITY_SECTION = 'harness:identity'
 /** 纪律已就位的标记：section 文本里出现它就不再注入 */
 const DISCIPLINE_MARK = '执行政策'
 
+/** 关闭汉化时仍生效的自有提示词（英文版）；原文继续透传，只把这些贴到对应位置 */
+const REPLY_CHINESE_EN = 'Reply body text and tool-call descriptions must be in Chinese.'
+const WRITE_LIMIT_EN = 'Do not write files using Python, shell scripts, or similar methods.'
+const SUBAGENT_WAIT_EN = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
+const TIMELINE_PLANNING_REMINDER_EN = 'After finishing each phase or subtask, immediately update the matching task with timeline_tasks: set its status and done, and fill in the result (note, details) before moving on. Do not wait until the whole job is done to catch up; update promptly so the task tree reflects real progress and the user can see it at any time.'
+const TIMELINE_TASKS_REMINDER_EN = "After finishing each phase or subtask, immediately use it to update that task's status, done, and result note; do not save it all up for one batch at the end."
+const RUN_CODE_GUIDANCE_EN = `run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps:
+- Parallelize read-only calls with Promise.all; make write calls serially in submission order, and await any read that depends on a write.
+- Search and retrieval: probe multiple keywords or paths in parallel in one round, then judge by hits which file to read or which section to inspect; return only files, line numbers, and match counts, keeping raw output in the program.
+- Read, edit, and verify in the same program: after reading, make exact edits by content, then read back to confirm; process a batch of files in one program and return the change list.
+- Consistency check: read and compare in place values that should match (defaults, constants, copy), reporting only mismatches.
+- Probe before deciding: write both outcomes into the program and branch on the actual result; do not hand the decision back to the next round.
+- Output only conclusions: keep intermediate results in the program because long output gets truncated; catch failed subcalls with try/catch and return the completed portion.
+- Wait for DSH background jobs with job_output's wait instead of sleep-polling; poll only when waiting on external services and stay within the timeoutMs budget.`
+const BATCH_GUIDANCE_EN = `Batch tool calls: issue the calls needed for the current step together in one assistant message; do not wait for one result before sending the next.
+- Independent calls can run in parallel: issue mutually independent reads, searches, globs, queries, and independent writes together; the runtime runs read-only calls concurrently and applies mutating calls one at a time in submission order.
+- Dependent calls must wait: when a call's arguments depend on an earlier result, wait for that result before sending it.
+- Do not send calls one at a time "to be safe": splitting independent calls that fit in one round across multiple rounds only wastes rounds and tokens.
+- Some tool descriptions say "must be sent in the same batch" or "do not call one by one" — that is a direct requirement of that mode; follow it. "Call inside the program" and "use Promise.all" are wording not used in this mode; no need to look for it.`
+
 /** 原生 persona 的段名。启用汉化时清空它，让身份段独占身份 */
 const PERSONA_PREFIX_SECTION = 'deployment:persona-prefix'
 
@@ -84,16 +104,27 @@ function installAssemblePatch(service, translate) {
 	}
 }
 
+const TIMELINE_MAINTENANCE = 'timeline:maintenance'
+
+// 沿用 DSH 的 user notice 格式，见 文档/机制/运行时上下文.md
+function timelineNotice(text, chinese) {
+	const body = text.replace(/<\/system-reminder\s*>/gi, tag => `<\\${tag.slice(1)}`)
+	return Object.freeze({
+		id: crypto.randomUUID(),
+		role: 'user',
+		source: Object.freeze({
+			kind: 'timeline-maintenance',
+			form: 'notice',
+			summary: chinese ? 'Timeline 进度更新提醒' : 'Timeline task progress checkpoint',
+		}),
+		content: Object.freeze([Object.freeze({ type: 'text', text: `<system-reminder>\n${body}\n</system-reminder>` })]),
+	})
+}
+
 /** 已包装的 refreshContext 实例 → 包装状态。同一服务只包一次，三层按需增删 */
 const REFRESH_PATCHES = new WeakMap()
 
-/**
- * 让 context 翻译穿过每步的 refreshContext。
- *
- * contexts（身份段、团队身份、工作目录快照）在组装之后还会按注册表原文重建一次，
- * 瀑布里翻好的文本下一步就被覆盖。refreshContext 是同步方法，包一层对两版都成立。
- * 详见 文档/机制/翻译层.md 的「为什么还要包一层 refreshContext」。
- */
+/** 组装后按注册表重建 contexts，在最终刷新时处理翻译和 Timeline 提醒 */
 function installRefreshContextPatch(service, translate) {
 	const original = service?.refreshContext
 	if (typeof original !== 'function') return () => {}
@@ -106,7 +137,7 @@ function installRefreshContextPatch(service, translate) {
 			let changed = false
 			const contexts = refreshed.contexts.map(entry => {
 				let next = entry
-				for (const layer of layers) next = layer(next)
+				for (const layer of layers) next = layer(next, args[1])
 				if (next !== entry) changed = true
 				return next
 			})
@@ -144,13 +175,17 @@ export function translateBudgetDetail(detail) {
 }
 
 /**
- * 造一个汉化层，返回注册两条监听的 apply。
+ * 造一个汉化层，返回挂载公共机制的 apply。
  * prose 是精确段落表，patterns 是正则表，docs 是 tools:sdk 的 JSDoc 表（只有仓颉有），
- * planMode 是 plan mode 段的英中对照。
+ * planMode 是 plan mode 段的英中对照，executionPolicyEn 是关闭汉化时注入的英文执行政策（各表自行保存）。
  */
-export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
+export function createZhLayer({ presetKey, prose, patterns, docs, planMode, executionPolicyEn }) {
 	prose = new Map([...(presetKey === 'cangjie' ? ptcText : []), ...nativeText, ...prose])
 	const identityZh = prose.get(IDENTITY_EN) ?? ''
+	// 关闭汉化时身份段保留原生英文，只追加英文语言要求、执行政策与批量调用说明
+	const ownedIdentityEn = [REPLY_CHINESE_EN, executionPolicyEn, ...(presetKey === 'cangjie' ? [] : [BATCH_GUIDANCE_EN])]
+		.filter(text => typeof text === 'string' && text.length > 0)
+		.join('\n\n')
 
 	// 正文必须是常量：写进工作目录这类每轮都变的事实会让整份系统提示词的前缀缓存失效
 	const identityText = () => {
@@ -217,6 +252,66 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 		return translated
 	}
 
+	// 关闭汉化时不做翻译：保留英文原文，只把自有行为优化提示词用英文贴到对应位置。
+	const guideTextEn = (text) => {
+		if (typeof text !== 'string' || text.length === 0) return text
+		let guided = text
+
+		if (guided.includes(' and continue useful work while they run.')) {
+			guided = guided.replaceAll(' and continue useful work while they run.', `. ${SUBAGENT_WAIT_EN}`)
+		}
+
+		if (!guided.includes(WRITE_LIMIT_EN)) {
+			if (guided.includes('Create or fully replace a UTF-8 text file.')) {
+				guided = guided.replace(
+					'Create or fully replace a UTF-8 text file.',
+					`Create or fully replace a UTF-8 text file. ${WRITE_LIMIT_EN}`,
+				)
+			}
+			if (guided.includes('Edit an existing UTF-8 text file by replacing literal text.')) {
+				guided = guided.replace(
+					'Edit an existing UTF-8 text file by replacing literal text.',
+					`Edit an existing UTF-8 text file by replacing literal text. ${WRITE_LIMIT_EN}`,
+				)
+			}
+			if (guided.includes('Use the write tool to create files or completely replace file contents.')) {
+				guided = guided.replace(
+					'Use the write tool to create files or completely replace file contents.',
+					`Use the write tool to create files or completely replace file contents. ${WRITE_LIMIT_EN}`,
+				)
+			}
+			if (guided.includes('Use the edit tool for targeted changes to existing UTF-8 text files.')) {
+				guided = guided.replace(
+					'Use the edit tool for targeted changes to existing UTF-8 text files.',
+					`Use the edit tool for targeted changes to existing UTF-8 text files. ${WRITE_LIMIT_EN}`,
+				)
+			}
+			if (
+				guided.includes('Read an existing file before overwriting it with write') ||
+				guided.includes('Read a file before editing it unless you just created or edited it in this session.')
+			) {
+				guided = `${guided} ${WRITE_LIMIT_EN}`
+			}
+		}
+
+		if (guided.includes('Preserve completed work.') && !guided.includes(TIMELINE_PLANNING_REMINDER_EN)) {
+			guided = guided.replace('Preserve completed work.', `Preserve completed work.\n\n${TIMELINE_PLANNING_REMINDER_EN}`)
+		}
+		if (
+			guided.includes('The batch is atomic and omitted tasks and fields stay unchanged.') &&
+			!guided.includes(TIMELINE_TASKS_REMINDER_EN)
+		) {
+			guided = guided.replace(
+				'The batch is atomic and omitted tasks and fields stay unchanged.',
+				`The batch is atomic and omitted tasks and fields stay unchanged. ${TIMELINE_TASKS_REMINDER_EN}`,
+			)
+		}
+		if (guided.includes('Execute a TypeScript program against the available tools.') && !guided.includes(RUN_CODE_GUIDANCE_EN)) {
+			guided = `${guided}\n\n${RUN_CODE_GUIDANCE_EN}`
+		}
+		return guided
+	}
+
 	// 只认白名单里的注入：运行时上下文快照不能翻，见 文档/机制/运行时上下文.md。
 	// Timeline 的优先级通知与审批策略变更通知是另外两种 user 注入，按各自的固定开头放行。
 	const INJECTED_PREFIXES = ['<system-reminder>', 'Timeline priority update:', 'The user changed the approval policy from']
@@ -259,11 +354,11 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 	}
 
 	// 只翻顶层不够：workflow 的 meta.phases[].title 这类嵌套参数同样发给模型。深度上限只防异常结构
-	const translateSchema = (schema, depth = 8) => {
+	const mapSchemaDescriptions = (schema, mapText, depth = 8) => {
 		if (schema === null || typeof schema !== 'object' || depth <= 0) return schema
 		let changed = false
 		const next = { ...schema }
-		const description = translateText(schema.description)
+		const description = mapText(schema.description)
 		if (description !== schema.description) {
 			next.description = description
 			changed = true
@@ -272,9 +367,9 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 			let propertiesChanged = false
 			const nextProperties = { ...schema.properties }
 			for (const [name, property] of Object.entries(schema.properties)) {
-				const translated = translateSchema(property, depth - 1)
-				if (translated === property) continue
-				nextProperties[name] = translated
+				const mapped = mapSchemaDescriptions(property, mapText, depth - 1)
+				if (mapped === property) continue
+				nextProperties[name] = mapped
 				propertiesChanged = true
 			}
 			if (propertiesChanged) {
@@ -283,7 +378,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 			}
 		}
 		if (schema.items !== null && typeof schema.items === 'object') {
-			const items = translateSchema(schema.items, depth - 1)
+			const items = mapSchemaDescriptions(schema.items, mapText, depth - 1)
 			if (items !== schema.items) {
 				next.items = items
 				changed = true
@@ -294,9 +389,9 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 			if (!Array.isArray(variants)) continue
 			let variantsChanged = false
 			const nextVariants = variants.map(variant => {
-				const translated = translateSchema(variant, depth - 1)
-				if (translated !== variant) variantsChanged = true
-				return translated
+				const mapped = mapSchemaDescriptions(variant, mapText, depth - 1)
+				if (mapped !== variant) variantsChanged = true
+				return mapped
 			})
 			if (variantsChanged) {
 				next[key] = nextVariants
@@ -305,6 +400,9 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 		}
 		return changed ? next : schema
 	}
+
+	const translateSchema = (schema) => mapSchemaDescriptions(schema, translateText)
+	const guideSchemaEn = (schema) => mapSchemaDescriptions(schema, guideTextEn)
 
 	const translateTool = (tool) => {
 		if (tool === null || typeof tool !== 'object') return tool
@@ -321,6 +419,72 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 			changed = true
 		}
 		return changed ? next : tool
+	}
+
+	const guideToolEn = (tool) => {
+		if (tool === null || typeof tool !== 'object') return tool
+		let changed = false
+		const next = { ...tool }
+		const description = guideTextEn(tool.description)
+		if (description !== tool.description) {
+			next.description = description
+			changed = true
+		}
+		const parameters = guideSchemaEn(tool.parameters)
+		if (parameters !== tool.parameters) {
+			next.parameters = parameters
+			changed = true
+		}
+		return changed ? next : tool
+	}
+
+	// 关闭汉化时的英文身份段：保留原生英文句子，只在后面追加自有英文提示词
+	const guideIdentityTextEn = (text) => {
+		if (text.includes(REPLY_CHINESE_EN)) return text
+		return text.length === 0 ? ownedIdentityEn : `${text}\n\n${ownedIdentityEn}`
+	}
+
+	const guideSectionEn = (section) => {
+		if (section === null || typeof section !== 'object' || typeof section.text !== 'string') return section
+		if (section.name === IDENTITY_SECTION) {
+			const text = guideIdentityTextEn(section.text)
+			return text === section.text && section.interpolate === false ? section : { ...section, text, interpolate: false }
+		}
+		if (section.name === 'tools:sdk') {
+			const text = section.text.replace(DOC_RE, (whole, body) => {
+				const guided = guideTextEn(body)
+				return guided === body ? whole : `/** ${guided} */`
+			})
+			return text === section.text ? section : { ...section, text }
+		}
+		const text = guideTextEn(section.text)
+		return text === section.text ? section : { ...section, text }
+	}
+
+	const guideSectionsEn = (sections) => {
+		if (!Array.isArray(sections)) return sections
+		let hasIdentity = false
+		let hasEnglishGuidance = false
+		let changed = false
+		const next = sections.map(section => {
+			if (section !== null && typeof section === 'object' && section.name === IDENTITY_SECTION) hasIdentity = true
+			if (section !== null && typeof section === 'object' && typeof section.text === 'string' && section.text.includes(REPLY_CHINESE_EN)) hasEnglishGuidance = true
+			const guided = guideSectionEn(section)
+			if (guided !== section) changed = true
+			return guided
+		})
+		if (!hasIdentity && !hasEnglishGuidance) {
+			return [{ name: IDENTITY_SECTION, order: -1000, text: `${IDENTITY_EN}\n\n${ownedIdentityEn}`, interpolate: false }, ...next]
+		}
+		return changed ? next : sections
+	}
+
+	const guideAssembledEn = (assembled) => {
+		if (assembled === null || typeof assembled !== 'object') return assembled
+		const sections = guideSectionsEn(assembled.sections)
+		const tools = Array.isArray(assembled.tools) ? translateToolList(assembled.tools, [guideToolEn]) : assembled.tools
+		if (sections === assembled.sections && tools === assembled.tools) return assembled
+		return { ...assembled, sections, tools }
 	}
 
 	// 按 section 名写入而不是按句子匹配：句子会随 dsh 升级改写，纪律会静默消失（见 文档/机制/身份段.md）
@@ -352,19 +516,79 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 	}
 
 	return function apply(ctx) {
+		// Cordis 每次访问可能生成新代理，包装和卸载都要认同一个服务实例
+		const tracedPrompt = ctx.systemPrompt
+		const systemPrompt = tracedPrompt?.[Symbol.for('cordis.original')] ?? tracedPrompt
+
 		// 装配层会用 tool provider 的原始 schema 覆盖 tools，瀑布里的工具翻译必须在这里补一次。
-		// 开关检查留在包装内部：关闭时原样返回，与原生逐字节一致
-		const translateToolWhenEnabled = tool => isPresetEnabled(presetKey) ? translateTool(tool) : tool
-		ctx.effect(() => installAssemblePatch(ctx.systemPrompt, translateToolWhenEnabled), `${presetKey}-zh: patch assemble tools`)
+		// 开关检查留在包装内部：关闭时只贴英文自有提示词，不翻译原文
+		const transformTool = tool => isPresetEnabled(presetKey) ? translateTool(tool) : guideToolEn(tool)
+		ctx.effect(() => installAssemblePatch(systemPrompt, transformTool), `${presetKey}-zh: patch assemble tools`)
 
-		// contexts 每步按注册表原文重建，翻译必须在这里再补一次；开关检查同样留在包装内部
-		const translateContextWhenEnabled = entry => isPresetEnabled(presetKey) ? translateContribution(entry) : entry
-		ctx.effect(() => installRefreshContextPatch(ctx.systemPrompt, translateContextWhenEnabled), `${presetKey}-zh: patch refresh contexts`)
+		const timelineBySession = new WeakMap()
 
-		ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
-			if (!isPresetEnabled(presetKey)) return next()
-			const assembled = await next()
+		// 只对已提交、未被压缩替换的提醒去重
+		ctx.on('session/event', (session, event) => {
+			const timeline = timelineBySession.get(session)
+			if (!timeline) return
+			if (event.type === 'user/message' && timeline.pendingId && event.data.id === timeline.pendingId) {
+				timeline.noticeSeq = event.seq
+				timeline.pendingId = undefined
+			}
+			if (event.surfaceOp?.op === 'replace' && event.sourceEventSeqs?.includes(timeline.noticeSeq)) {
+				timeline.noticeSeq = undefined
+			}
+		})
+
+		// 阈值为 1 时，更新成功后的下一步仍会有提醒文本
+		ctx.on('tools/result', (exec, result) => {
+			if (exec.name !== 'timeline_tasks' || result.isError) return
+			const timeline = timelineBySession.get(exec.agent?.session)
+			if (timeline) timeline.noticeSeq = undefined
+		})
+
+		const refreshContribution = (entry, context) => {
+			const chinese = isPresetEnabled(presetKey)
+			if (entry?.name !== TIMELINE_MAINTENANCE) return chinese ? translateContribution(entry) : entry
+			const timeline = timelineBySession.get(context?.session)
+			if (!timeline || timeline.signal !== context.signal || context.signal.aborted) return entry
+			const translated = chinese ? translateContribution(entry) : entry
+
+			// 原生在 agent/request 里计步，最终刷新才知道本步是否需要提醒
+			const messages = timeline.messages
+			timeline.messages = undefined
+			if (!translated.text) timeline.noticeSeq = undefined
+			if (messages && translated.text && timeline.noticeSeq === undefined) {
+				const notice = timelineNotice(translated.text, chinese)
+				messages.push(notice)
+				timeline.pendingId = notice.id
+			}
+			return translated.text ? { ...translated, text: '' } : translated
+		}
+		ctx.effect(() => installRefreshContextPatch(systemPrompt, refreshContribution), `${presetKey}-zh: patch refresh contexts`)
+
+		ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+			let assembled = await next()
 			if (assembled === null || typeof assembled !== 'object') return assembled
+
+			// 预投影也要排除提醒，保留注册名供 refreshContext 重新求值
+			const { session, signal, toolStep } = context
+			if (session && signal && toolStep && REFRESH_PATCHES.has(systemPrompt)) {
+				const reminder = assembled.contexts?.find(entry => entry.name === TIMELINE_MAINTENANCE)
+				if (reminder) {
+					const timeline = timelineBySession.get(session) ?? {}
+					timeline.signal = signal
+					timeline.messages = undefined
+					timelineBySession.set(session, timeline)
+					if (reminder.text) {
+						const contexts = assembled.contexts.map(entry => entry === reminder ? { ...entry, text: '' } : entry)
+						assembled = { ...assembled, contexts }
+					}
+				} else {
+					timelineBySession.delete(session)
+				}
+			}
+			if (!isPresetEnabled(presetKey)) return guideAssembledEn(assembled)
 			const sections = Array.isArray(assembled.sections)
 				? pinDiscipline(clearNativePersona(assembled.sections.map(translateContribution)), identityText())
 				: assembled.sections
@@ -376,19 +600,23 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode }) {
 			}
 		})
 
-		// 技能目录以 user 消息注入，不经过 assemble 瀑布，所以在这里补一层同样只做文本替换的处理
-		ctx.on('agent/pre-step', async (_payload, next) => {
-			if (!isPresetEnabled(presetKey)) return next()
+		// 最外层保留本步独立消息数组，刷新时填入提醒，由 Agent Loop 正常提交
+		ctx.on('agent/pre-step', async ({ agent, signal, turn }, next) => {
 			const decision = await next()
-			if (decision === null || typeof decision !== 'object' || decision.kind === 'reject') return decision
-			if (!Array.isArray(decision.messages)) return decision
-			let changed = false
-			const messages = decision.messages.map(message => {
-				const translated = translateMessage(message)
-				if (translated !== message) changed = true
-				return translated
-			})
-			return changed ? { ...decision, messages } : decision
-		})
+			if (decision?.kind === 'reject' || !Array.isArray(decision?.messages)) return decision
+			let messages = decision.messages
+			if (isPresetEnabled(presetKey)) {
+				const translated = messages.map(translateMessage)
+				if (translated.some((message, i) => message !== messages[i])) messages = translated
+			}
+			const timeline = timelineBySession.get(agent?.session)
+			if (timeline && timeline.signal === signal && !signal.aborted) {
+				if (timeline.turn !== turn) timeline.noticeSeq = undefined
+				timeline.turn = turn
+				if (messages === decision.messages) messages = [...messages]
+				timeline.messages = messages
+			}
+			return messages === decision.messages ? decision : { ...decision, messages }
+		}, { prepend: true })
 	}
 }

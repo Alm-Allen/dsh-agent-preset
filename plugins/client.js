@@ -8,14 +8,14 @@ window.__ModuleLoader__.load({
     const PACKAGE_NAME = "@alm-allen/dsh-agent-preset"
     const SETTINGS_NAMESPACE = "agent-preset"
     const FIELDS = [
-      { key: "yayan", zh: ["雅言 · 标准模式", "把标准模式的系统提示词与工具说明切换为中文。关闭时保持原生英文标准模式。"], en: ["Yayan · Standard", "Switch Standard to Chinese prompts and tool descriptions. Off keeps the shipped English preset unchanged."], fallback: false },
-      { key: "cangjie", zh: ["仓颉 · PTC 模式", "把 PTC 模式的系统提示词与 run_code 说明切换为中文。关闭时保持原生英文 PTC 模式。"], en: ["Cangjie · PTC", "Switch PTC to Chinese prompts and run_code documentation. Off keeps the shipped English preset unchanged."], fallback: false },
-      { key: "maliang", zh: ["马良 · 创造模式", "把创造模式的系统提示词、工具与技能目录说明切换为中文。关闭时保持原生英文创造模式。"], en: ["Maliang · Creator", "Switch Creator prompts, tools and skill catalog text to Chinese. Off keeps the shipped English preset unchanged."], fallback: false },
+      { key: "yayan", zh: ["雅言 · 标准模式", "开启时把标准模式的系统提示词与工具说明汉化；关闭时不做翻译，只注入英文行为优化提示词与英文版中文回复要求，其余原文透传。"], en: ["Yayan · Standard", "Translate Standard prompts and tool descriptions to Chinese when on. Off does no translation; only the English behavior guidance and the English requirement that reply text and tool-call descriptions must be in Chinese are added, and all other text passes through unchanged."], fallback: false },
+      { key: "cangjie", zh: ["仓颉 · PTC 模式", "开启时汉化 PTC 模式的系统提示词与 run_code 说明；关闭时不做翻译，只注入英文行为优化提示词与英文版中文回复要求，其余原文透传。"], en: ["Cangjie · PTC", "Translate PTC prompts and run_code documentation to Chinese when on. Off does no translation; only the English behavior guidance and the English requirement that reply text and tool-call descriptions must be in Chinese are added, and all other text passes through unchanged."], fallback: false },
+      { key: "maliang", zh: ["马良 · 创造模式", "开启时汉化创造模式的系统提示词、工具与技能目录说明；关闭时不做翻译，只注入英文行为优化提示词与英文版中文回复要求，其余原文透传。"], en: ["Maliang · Creator", "Translate Creator prompts, tools and skill catalog text to Chinese when on. Off does no translation; only the English behavior guidance and the English requirement that reply text and tool-call descriptions must be in Chinese are added, and all other text passes through unchanged."], fallback: false },
     ]
 
     const COPY = {
       zh: {
-        summary: "雅言、仓颉与马良的开关都在这里调。",
+        summary: "三个开关分别只控制雅言、仓颉、马良是否汉化；行为优化提示词与中文回复要求始终生效。",
         overridden: "已覆盖",
         reset: "重置",
         failed: "保存未生效，请重试。",
@@ -23,7 +23,7 @@ window.__ModuleLoader__.load({
         readOnly: "当前设置不可修改。",
       },
       en: {
-        summary: "Switches for Yayan, Cangjie and Maliang are all here.",
+        summary: "The three switches only control whether Yayan, Cangjie and Maliang are translated to Chinese; behavior guidance and the Chinese reply requirement are always active.",
         overridden: "Overridden",
         reset: "Reset",
         failed: "The save did not take effect. Please try again.",
