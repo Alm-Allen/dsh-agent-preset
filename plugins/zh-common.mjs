@@ -1,8 +1,13 @@
 import { nativeText, ptcText } from './native-text.mjs'
-import { isPresetEnabled } from './preset-state.mjs'
+import { ADVISOR_SUBAGENT_PRESET, isPresetEnabled } from './preset-state.mjs'
 
 // 雅言、仓颉、马良三份汉化层共用的机制，各自的翻译表留在自己文件里。
 // 机制与取舍见 文档/机制/翻译层.md 与 文档/机制/身份段.md。
+
+/** dsh-tools 的顾问专用预设不参与本插件的汉化与引导注入。 */
+function isAdvisorAgent(agent) {
+	return agent?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET
+}
 
 /** 身份段的英文原文，也是各表 PROSE 的第一项 */
 const IDENTITY_EN = 'You are an AI agent powered by DeepSeek Harness.'
@@ -79,6 +84,7 @@ function installAssemblePatch(service, translate) {
 		const patched = async function (...args) {
 			const assembly = await original.apply(this, args)
 			if (assembly === null || typeof assembly !== 'object' || !Array.isArray(assembly.tools)) return assembly
+			if (isAdvisorAgent(args[0]?.agent)) return assembly
 			const tools = translateToolList(assembly.tools, layers)
 			return tools === assembly.tools ? assembly : { ...assembly, tools }
 		}
@@ -136,6 +142,7 @@ function installRefreshContextPatch(service, translate) {
 		const patched = function (...args) {
 			const refreshed = original.apply(this, args)
 			if (refreshed === null || typeof refreshed !== 'object' || !Array.isArray(refreshed.contexts)) return refreshed
+			if (isAdvisorAgent(args[1]?.agent)) return refreshed
 			let changed = false
 			const contexts = refreshed.contexts.map(entry => {
 				let next = entry
@@ -568,6 +575,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, exec
 		ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
 			let assembled = await next()
 			if (assembled === null || typeof assembled !== 'object') return assembled
+			if (isAdvisorAgent(context?.agent)) return assembled
 
 			// 预投影也要排除提醒，保留注册名供 refreshContext 重新求值
 			const { session, signal, toolStep } = context
@@ -602,6 +610,7 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, exec
 		ctx.on('agent/pre-step', async ({ agent, signal, turn }, next) => {
 			const decision = await next()
 			if (decision?.kind === 'reject' || !Array.isArray(decision?.messages)) return decision
+			if (isAdvisorAgent(agent)) return decision
 			let messages = decision.messages
 			if (isPresetEnabled(presetKey)) {
 				const translated = messages.map(translateMessage)

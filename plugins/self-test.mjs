@@ -292,6 +292,71 @@ equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值�
 	agent.session.lastTurn = 0
 	await inserted({ agent, message: { source: { kind: 'runtime-context' } } })
 	equal(switchAttempts, 0, '已开始的会话和单独注入的上下文不触发切换')
+	// dsh-tools 顾问专用预设：自动选预设与汉化都要精确豁免
+	{
+		for (const model of ['deepseek-v4.1-flash', 'gpt-5', 'claude-sonnet']) {
+			let switchAttempts = 0
+			const session = subagentSession('spawn')
+			session.header.agentPreset = 'dsh-tools-advisor'
+			const agent = {
+				ctx: { preset: 'dsh-tools-advisor' }, session, inbox: { nextTurn: [subagentMessage] },
+				model: { current: () => ({ provider: 'p', model }) },
+				runMaintenance() { switchAttempts++ },
+			}
+			await inserted({ agent, message: subagentMessage })
+			equal(switchAttempts, 0, `${model}：dsh-tools-advisor 不参与子代理按模型选预设`)
+			equal(agent.ctx.preset, 'dsh-tools-advisor', `${model}：顾问专用预设保持不变`)
+		}
+		{
+			let switchAttempts = 0
+			const agent = {
+				ctx: { preset: 'other-custom' }, session: subagentSession('spawn'), inbox: { nextTurn: [subagentMessage] },
+				model: { current: () => ({ provider: 'p', model: 'gpt-5' }) },
+				runMaintenance(task) { switchAttempts++; return task() },
+			}
+			await inserted({ agent, message: subagentMessage })
+			equal(switchAttempts, 1, '只豁免 dsh-tools-advisor，其他自定义预设仍按原逻辑切换')
+			equal(agent.ctx.preset, 'standard', '其他自定义预设仍切到模型对应的 standard')
+		}
+	}
+	// dsh-tools 顾问专用预设：汉化层与两个全局包装都不能改它
+	{
+		const ADVISOR_AGENT = { session: { header: { agentPreset: 'dsh-tools-advisor' } } }
+		const ADVISOR_CONTEXT = { agent: ADVISOR_AGENT }
+		const READ_EN = 'Read a UTF-8 text file and return line-numbered content.'
+		const SKILL_EN = 'Create or edit Office files; inspect Office files and PDFs. Load before rendering, conversion, or recalculation to enable office_render, office_convert, and office_recalculate next step.'
+		const advisorHarness = () => {
+			const { ctx, handlers } = harness()
+			const service = {
+				async assemble(context = {}) {
+					const tools = [{ name: 'read', description: READ_EN, parameters: { type: 'object', properties: {} } }]
+					const assembly = { sections: BASE_ASSEMBLY.sections.map(section => ({ ...section })), contexts: [{ name: 'skill:probe', text: SKILL_EN }], tools, variables: {} }
+					const waterfall = handlers.get('system-prompt/assemble')
+					const transformed = waterfall === undefined ? assembly : await waterfall(assembly, context, async () => assembly)
+					return { ...transformed, tools }
+				},
+				refreshContext(assembly) { return { ...assembly, contexts: [{ name: 'skill:probe', text: SKILL_EN }] } },
+			}
+			ctx.systemPrompt = service
+			return { ctx, handlers, service }
+		}
+		for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+			for (const enabled of [false, true]) {
+				setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: enabled })
+				const { ctx, handlers, service } = advisorHarness()
+				apply(ctx)
+				const assembled = await service.assemble(ADVISOR_CONTEXT)
+				ok(assembled.tools[0].description === READ_EN && assembled.tools[0].parameters.type === 'object', `${key} 开关=${enabled}：顾问工具描述原样`)
+				ok(assembled.sections[0].text === BASE_ASSEMBLY.sections[0].text && assembled.contexts[0].text === SKILL_EN, `${key} 开关=${enabled}：顾问 sections 与 contexts 原样`)
+				const refreshed = service.refreshContext(assembled, ADVISOR_CONTEXT)
+				ok(refreshed.contexts[0].text === SKILL_EN, `${key} 开关=${enabled}：refreshContext 不改顾问上下文`)
+				const wrapped = `<system-reminder>\n${SKILL_EN}\n</system-reminder>`
+				const decision = await handlers.get('agent/pre-step')({ agent: ADVISOR_AGENT }, async () => ({ kind: 'continue', messages: [{ role: 'user', content: [{ type: 'text', text: wrapped }] }] }))
+				ok(decision.messages[0].content[0].text === wrapped, `${key} 开关=${enabled}：agent/pre-step 不改顾问消息`)
+			}
+		}
+		setPresetState({ yayan: false, cangjie: false, maliang: false })
+	}
 }
 
 // 三个汉化层的关闭时英文自有提示词 / 开启替换

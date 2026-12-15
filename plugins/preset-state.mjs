@@ -7,6 +7,9 @@
  */
 export const PRESET_KEYS = ['yayan', 'cangjie', 'maliang']
 
+/** dsh-tools 顾问的专用预设：独立注册、不归本插件管理，自动选择和汉化都要精确豁免。 */
+export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
+
 /** 三份汉化层默认关闭，关闭时不做翻译，只贴英文自有提示词。 */
 export const PRESET_DEFAULTS = Object.freeze({
 	yayan: false,

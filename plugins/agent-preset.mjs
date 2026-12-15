@@ -1,5 +1,5 @@
 import z from '@deepseek-ai/schemastery'
-import { PRESET_DEFAULTS, PRESET_KEYS, setPresetState } from './preset-state.mjs'
+import { ADVISOR_SUBAGENT_PRESET, PRESET_DEFAULTS, PRESET_KEYS, setPresetState } from './preset-state.mjs'
 
 /** Cordis 插件名；同时是 profile 里的条目 id 与设置表单命名空间。 */
 export const name = 'agent-preset'
@@ -44,6 +44,7 @@ export function apply(ctx, config) {
 			if (origin !== undefined && origin !== 'subagent') return
 			const isSubagent = origin === 'subagent'
 			if (isSubagent) {
+				if (agent.session.header.agentPreset === ADVISOR_SUBAGENT_PRESET || scope.agentPresets.composedPreset(agent.ctx) === ADVISOR_SUBAGENT_PRESET) return
 				// fork 的种子会重放祖先 descriptor，只看本会话追加的那一条；再按真实 provider 的能力排除不能独立选预设的后端
 				const descriptor = agent.session.snapshotEvents().find(event =>
 					event.type === 'subagent/descriptor' && agent.session.isOwnSeq(event.seq))
