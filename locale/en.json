@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Toggle Chinese translations for Yayan, Cangjie and Maliang individually. Behavior guidance stays active in both languages. New GPT sessions automatically use Standard mode."
+    "description": "Toggle Chinese translations for Yayan, Cangjie and Maliang individually. Behavior guidance stays active in both languages. New GPT sessions automatically use Standard mode; subagents automatically select a preset by model."
   }
 }

@@ -33,20 +33,41 @@ export function apply(ctx, config) {
 	ctx.inject(['agents', 'agentPresets'], scope => {
 		const switchingAgents = new WeakSet()
 		scope.on('agent/inbox/inserted', async ({ agent, message }) => {
-			if (agent.session.header.parentSession || switchingAgents.has(agent)) return
+			if (switchingAgents.has(agent)) return
 			if (message.source.kind !== 'user' && !agent.inbox.nextTurn.length) return
 			if (scope.agents.turnBoundaryOf(agent.session).lastTurn !== 0) return
-			if (!/^gpt/i.test(agent.model.current()?.model)) return
+			const model = agent.model.current()?.model
+			if (!model) return
+
+			// origin 才是子代理的分类依据；带 parentSession 的侧边对话和 rewind 不参与任何模式选择
+			const origin = agent.session.header.origin
+			if (origin !== undefined && origin !== 'subagent') return
+			const isSubagent = origin === 'subagent'
+			if (isSubagent) {
+				// fork 的种子会重放祖先 descriptor，只看本会话追加的那一条；再按真实 provider 的能力排除不能独立选预设的后端
+				const descriptor = agent.session.snapshotEvents().find(event =>
+					event.type === 'subagent/descriptor' && agent.session.isOwnSeq(event.seq))
+				const provider = descriptor && scope.get('subagents')?.getProvider(descriptor.data.provider)
+				if (!provider?.capabilities.agentPreset || provider.inheritsParentContext) return
+			}
+
+			// 子代理缺省继承主代理的 preset，非 GPT、非 DeepSeek 时要主动改选当前默认预设
+			const modelName = model.slice(model.lastIndexOf('/') + 1)
+			let presetToSelect
+			if (isSubagent && /deepseek/i.test(model)) presetToSelect = 'ptc'
+			else if (/^gpt/i.test(model) || (isSubagent && /^gpt/i.test(modelName))) presetToSelect = 'standard'
+			else if (isSubagent) presetToSelect = scope.agentPresets.defaultId
+			if (!presetToSelect) return
 
 			const preset = scope.agentPresets.composedPreset(agent.ctx)
-			if (!preset || preset === 'standard') return
+			if (!preset || preset === presetToSelect) return
 
 			// 入队通知先于首轮唤醒，必须同步进入维护阶段，等预设切换完成再启动首轮
 			switchingAgents.add(agent)
 			try {
-				await agent.runMaintenance(() => scope.agentPresets.select(agent, 'standard'))
+				await agent.runMaintenance(() => scope.agentPresets.select(agent, presetToSelect))
 			} catch (error) {
-				scope.logger.warn(`会话 ${agent.id} 自动切换标准模式失败：${error}`)
+				scope.logger.warn(`会话 ${agent.id} 自动切换预设 ${presetToSelect} 失败：${error}`)
 			} finally {
 				switchingAgents.delete(agent)
 			}

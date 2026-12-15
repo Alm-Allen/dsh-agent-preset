@@ -167,12 +167,21 @@ equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值�
 	ctx.inject = (_services, setup) => setup(ctx)
 	ctx.agents = { turnBoundaryOf: session => ({ lastTurn: session.lastTurn }) }
 	ctx.agentPresets = {
+		defaultId: 'cordis',
 		composedPreset: agentCtx => agentCtx.preset,
 		async select(agent, preset) {
 			await Promise.resolve()
 			agent.ctx.preset = preset
 		},
 	}
+	ctx.subagents = {
+		getProvider: name => ({
+			spawn: { capabilities: { agentPreset: true }, inheritsParentContext: false },
+			fork: { capabilities: { agentPreset: false }, inheritsParentContext: true },
+			'inherits-preset': { capabilities: { agentPreset: true }, inheritsParentContext: true },
+		})[name],
+	}
+	ctx.get = name => name === 'subagents' ? ctx.subagents : undefined
 	applyAgentPreset(ctx, PRESET_DEFAULTS)
 	const inserted = handlers.get('agent/inbox/inserted')
 	const message = { source: { kind: 'user' } }
@@ -181,6 +190,7 @@ equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值�
 		['GpT4', 'minimal', 'standard'], ['gptX', 'chat', 'standard'],
 		['gpt-5', 'standard', 'standard'], ['openai/gpt-5', 'ptc', 'ptc'],
 		['other', 'cordis', 'cordis'], [undefined, 'chat', 'chat'],
+		['deepseek-v4.1-flash', 'standard', 'standard'], ['vendor/DeepSeek-R1', 'standard', 'standard'],
 	]) {
 		const maintenanceList = []
 		const agent = {
@@ -198,6 +208,80 @@ equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值�
 		await Promise.all(maintenanceList)
 		equal(agent.ctx.preset, expected, `${model} 的首轮模式为 ${expected}`)
 	}
+	const descriptorEvent = (provider, seq) => ({
+		type: 'subagent/descriptor', seq,
+		data: { version: 3, mode: 'continuable', provider, label: 'child' },
+	})
+	const subagentSession = (provider = 'spawn') => ({
+		header: { parentSession: 'parent', origin: 'subagent' }, lastTurn: 0,
+		snapshotEvents: () => [descriptorEvent(provider, 0)], isOwnSeq: () => true,
+	})
+	const forkWithHistorySession = () => ({
+		header: { parentSession: 'parent', origin: 'subagent', isSeeded: true }, lastTurn: 1,
+		snapshotEvents: () => [descriptorEvent('fork', 4)], isOwnSeq: () => true,
+	})
+	const forkWithAncestorDescriptorSession = () => ({
+		header: { parentSession: 'parent', origin: 'subagent', isSeeded: true }, lastTurn: 0,
+		snapshotEvents: () => [descriptorEvent('spawn', 0), descriptorEvent('fork', 3)], isOwnSeq: seq => seq >= 3,
+	})
+	const subagentMessage = { source: { kind: 'agent-message' } }
+	for (const [model, preset, expected, provider = 'spawn'] of [
+		['GPT', 'ptc', 'standard'], ['gpt-5', 'cordis', 'standard'], ['gptX', 'standard', 'standard'],
+		['deepseek-v4.1-flash', 'standard', 'ptc'], ['vendor/DeepSeek-R1', 'cordis', 'ptc'],
+		['xdeepseekx', 'standard', 'ptc'], ['gpt-deepseek-cross', 'standard', 'ptc'], ['deepseek-v4.1-flash', 'ptc', 'ptc'],
+		['claude-sonnet', 'ptc', 'cordis'], ['claude-sonnet', 'cordis', 'cordis'],
+		['openai/gpt-5', 'ptc', 'standard'], ['vendor/openai/GPT-5', 'cordis', 'standard'],
+		['vendor/deepseek/gpt-5', 'standard', 'ptc'], ['GPT', 'cordis', 'cordis', 'inherits-preset'], [undefined, 'ptc', 'ptc'],
+	]) {
+		const maintenanceList = []
+		const agent = {
+			ctx: { preset }, session: subagentSession(provider),
+			inbox: { nextTurn: [subagentMessage] },
+			model: { current: () => model && { provider: 'p', model } },
+			runMaintenance(task) {
+				const pending = task()
+				maintenanceList.push(pending)
+				return pending
+			},
+		}
+		inserted({ agent, message: subagentMessage })
+		inserted({ agent, message: subagentMessage })
+		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 子代理从 ${preset} 启动，首轮唤醒前只在需要时切换一次`)
+		await Promise.all(maintenanceList)
+		equal(agent.ctx.preset, expected, `${model} 子代理的首轮模式为 ${expected}`)
+	}
+	for (const [label, model, preset, session] of [
+		['无历史 fork：父 standard、子 DeepSeek', 'deepseek-v4.1-flash', 'standard', subagentSession('fork')],
+		['有历史 fork：父 standard、子 DeepSeek', 'deepseek-v4.1-flash', 'standard', forkWithHistorySession()],
+		['无历史 fork：父 ptc、子 GPT', 'GPT', 'ptc', subagentSession('fork')],
+		['有历史 fork：父 ptc、子 GPT', 'GPT', 'ptc', forkWithHistorySession()],
+		['种子含祖先 descriptor 的 fork', 'deepseek-v4.1-flash', 'standard', forkWithAncestorDescriptorSession()],
+	]) {
+		const maintenanceList = []
+		const agent = {
+			ctx: { preset }, session, inbox: { nextTurn: [subagentMessage] },
+			model: { current: () => ({ provider: 'p', model }) },
+			runMaintenance(task) {
+				const pending = task()
+				maintenanceList.push(pending)
+				return pending
+			},
+		}
+		inserted({ agent, message: subagentMessage })
+		equal(maintenanceList.length, 0, `${label}：始终继承父代理预设，不尝试切换`)
+		equal(agent.ctx.preset, preset, `${label}：模式保持 ${preset}`)
+	}
+	for (const [origin, model, preset] of [['side', 'GPT', 'ptc'], ['side', 'deepseek-v4.1-flash', 'standard'], ['rewind', 'GPT', 'ptc']]) {
+		let switchAttempts = 0
+		const agent = {
+			ctx: { preset }, session: { header: { parentSession: 'parent', origin }, lastTurn: 0 },
+			inbox: { nextTurn: [] }, model: { current: () => ({ model }) },
+			runMaintenance() { switchAttempts++ },
+		}
+		await inserted({ agent, message })
+		equal(switchAttempts, 0, `${origin} 会话不参与任何自动模式选择`)
+		equal(agent.ctx.preset, preset, `${origin} 会话保持原模式 ${preset}`)
+	}
 	let switchAttempts = 0
 	const agent = {
 		ctx: { preset: 'ptc' }, session: { header: {}, lastTurn: 1 },
@@ -207,9 +291,7 @@ equal(fallbacks.sort(), ['false', 'false', 'false'], '客户端三个默认值�
 	await inserted({ agent, message })
 	agent.session.lastTurn = 0
 	await inserted({ agent, message: { source: { kind: 'runtime-context' } } })
-	agent.session.header.parentSession = 'parent'
-	await inserted({ agent, message })
-	equal(switchAttempts, 0, '已开始的会话、单独注入的上下文和子会话均不触发切换')
+	equal(switchAttempts, 0, '已开始的会话和单独注入的上下文不触发切换')
 }
 
 // 三个汉化层的关闭时英文自有提示词 / 开启替换
