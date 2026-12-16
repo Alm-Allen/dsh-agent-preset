@@ -1,7 +1,7 @@
 {
   "name": "@alm-allen/dsh-agent-preset",
-  "version": "2026.1216.0",
-  "description": "DSH 智能体预设支持分别汉化雅言、仓颉和马良。GPT 自动使用标准模式，子代理按模型自动选择预设，三个预设均引导智能体优先用 apply_patch 修改文本文件。",
+  "version": "2026.1216.1",
+  "description": "DSH 的按模型行为优化提示词插件：向系统提示词和工具描述注入少量按模型划分的行为引导；GPT 新会话自动使用标准模式。",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -15,20 +15,15 @@
   "main": "./plugins/agent-preset.mjs",
   "exports": {
     ".": "./plugins/agent-preset.mjs",
-    "./yayan-zh": "./plugins/yayan-zh.mjs",
-    "./cangjie-zh": "./plugins/cangjie-zh.mjs",
-    "./maliang-zh": "./plugins/maliang-zh.mjs",
-    "./hide-harness-source": "./plugins/hide-harness-source.mjs",
-    "./client": "./plugins/client.js",
+    "./model-behavior": "./plugins/model-behavior.mjs",
+    "./context-hygiene": "./plugins/context-hygiene.mjs",
     "./self-test": "./plugins/self-test.mjs",
-    "./audit-coverage": "./plugins/audit-coverage.mjs",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "plugins/*.mjs",
-    "plugins/client.js",
     "cordis.patch.yml",
     "locale",
     "README.md",
@@ -37,38 +32,23 @@
   ],
   "scripts": {
     "test": "node plugins/self-test.mjs",
-    "check": "node --check plugins/agent-preset.mjs && node --check plugins/client.js"
+    "check": "node --check plugins/agent-preset.mjs && node --check plugins/model-behavior.mjs && node --check plugins/context-hygiene.mjs"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
-    },
-    "client": {
-      "platform": "web",
-      "inject": [
-        "@deepseek-ai/dsh-api-remotes",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-locale"
-      ]
     }
   },
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
-    "dsh-preset",
     "agent-preset",
-    "chinese",
-    "locale",
     "prompt",
-    "yayan",
-    "cangjie",
-    "maliang"
+    "model-profile",
+    "gpt"
   ],
   "engines": {
     "node": "^22.19.0 || >=24.0.0"
-  },
-  "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.4"
   }
 }

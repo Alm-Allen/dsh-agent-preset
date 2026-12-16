@@ -1,10 +1,8 @@
 node_modules/
-文档/
 AGENTS.md
 *.bak
 .archive/
 .plugin-test/
 .agents/
 .idea/
-文档/
 

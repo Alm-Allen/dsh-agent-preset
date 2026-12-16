@@ -1,5 +1,16 @@
 # Changelog
 
+## [2026.1216.1] - 2026-12-16
+
+### 破坏性重构：改为按模型画像注入行为优化提示词
+
+- **删除全部提示词汉化**：三套汉化层（雅言、仓颉、马良）、三个汉化开关、汉化词条、覆盖率审计和配置卡客户端一并移除。项目只保留按模型画像注入行为优化提示词。
+- **新增模型画像注入层**：所有模型得到通用安全边界、`apply_patch` 偏好、文件写入限制和子代理启动后等待。GPT 画像另加一句批量调用引导 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.`；当最终工具列表存在 `cua_run_code` 时，仅在它的 description 末尾追加 `Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.`
+- **只保留 GPT 自动切标准模式**：主代理首条消息的模型 ID 以 `gpt` 开头时仍自动切 standard；删掉子代理的 DeepSeek→PTC 规则和子代理其他模型→默认预设的回退。GPT 子代理规则与 `dsh-tools-advisor` 豁免保留。
+- **不再改写 shipped 预设**：`cordis.patch.yml` 只插入 `agent-preset` 宿主插件，不再覆盖 standard / ptc / cordis；旧汉化层的约三千行翻译表已删除。
+- **恢复重构时漏掉的运行时上下文屏蔽**：重新保留 `harness-dev-context` 的 bundle 层禁用；`agent/pre-step` 恢复过滤 PTC 环境重置提醒，并过滤旧版通过 preset 禁用 `time-context` 后不再出现的时间快照。
+- **恢复重构时漏掉的 Timeline 独立进度提醒**：`timeline:maintenance` 仍从上下文预投影移出，在 `refreshContext` 时作为独立 `timeline-maintenance` user notice 进入本步消息；已提交的去重、压缩替换后补发、`timeline_tasks` 成功后重置均保留。
+
 ## [2026.1216.0] - 2026-12-16
 
 ### 移除 PTC 环境重置提醒

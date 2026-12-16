@@ -8,7 +8,7 @@ name: Release
 # 就退回 GitHub 自动生成的提交清单（不会因此挂掉）。
 #
 # 本包**零构建**：仓库里放的就是产物（`plugins/` 与 `cordis.patch.yml`），所以这里没有构建步骤，
-# 只做「安装唯一运行依赖 + 发版前结构自检 + 离线自测 + 建 Release」。
+# 只做「发版前结构自检 + 离线自测 + 建 Release」。
 #
 # `exports` 里允许 glob 键（本包有 `./locale/*.json`——dsh 正是靠它按完整 specifier 解析插件
 # locale 的），这类键只校验 glob 所在目录存在：`fs.existsSync` 不认通配符，直接拿字面路径去查
@@ -60,9 +60,9 @@ jobs:
           grep -qF "$name" cordis.patch.yml || { echo "::error::cordis.patch.yml 里没有按包名 $name 引用自己（预设里的行以 profile 目录为解析基准，不能写相对路径）"; exit 1; }
           echo "cordis.patch.yml OK：按包名引用自己"
 
-          for f in plugins/*.mjs plugins/client.js; do node --check "$f"; echo "语法 OK：$f"; done
+          for f in plugins/*.mjs; do node --check "$f"; echo "语法 OK：$f"; done
 
-      - name: 离线自测：包结构、包清单、预设组合、开关直通与客户端协议
+      - name: 离线自测：包结构、模型画像提示词与 GPT 自动切换
         run: node plugins/self-test.mjs
 
       - name: Take this version's notes out of CHANGELOG.md
