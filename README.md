@@ -99,6 +99,8 @@ dsh plugin --profile web remove @alm-allen/dsh-yinyu-preset
 
 三个原生预设里的 `@deepseek-ai/dsh-time-context` 也一律禁用（三处 `disabled: true`）。它每隔 10 分钟（默认 `refreshIntervalMs: 600000`）往会话历史追加一条 `Time sampled while preparing turn …, step …` 读数，每个会话第一步必有一条，累积到压缩为止，与汉化无关。要恢复时间读数，删掉三处 `disabled: true`。
 
+插件还在三个汉化层共用的 `agent/pre-step` 监听里滤掉 `@deepseek-ai/dsh-tool-registry-ptc` 的 PTC 环境重置提醒。它是 `source.kind` 为 `ptc-mode` 的 user 消息，内容以 `This session has a fresh persistent PTC environment for` 开头；DSH 没有关闭它的配置，而且消息不提交就每个 step 重新提出，会反复打断前缀缓存。过滤只认这一条提醒，spill 结果、图片等其它 `ptc-mode` 上下文照常保留，也不受三个汉化开关影响。
+
 包内没有构建步骤：`plugins/` 与 `cordis.patch.yml` 就是发布产物。
 
 ## 开发

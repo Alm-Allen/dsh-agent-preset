@@ -1,5 +1,11 @@
 # Changelog
 
+## [2026.1216.0] - 2026-12-16
+
+### 移除 PTC 环境重置提醒
+
+- **不再注入 `ptc-mode` 的环境重置提醒。** `@deepseek-ai/dsh-tool-registry-ptc` 在 `agent/pre-step` 追加的 `This session has a fresh persistent PTC environment for ...` 提醒由三个汉化层共用的 pre-step 监听在准入前滤掉；它不再写入会话历史，也不再重复打断前缀缓存。过滤只认这条 `source.kind: ptc-mode` 的提醒，spill 结果、图片等其它 `ptc-mode` 上下文照常保留，且不受汉化开关影响。
+
 ## [2026.1215.3] - 2026-12-15
 
 ### dsh-tools 顾问专用预设豁免

@@ -1252,6 +1252,29 @@ Task changes do not end wait_agent calls, add inbox messages, or start idle agen
 	ok(decision.messages === messages, '不翻译用户原话或运行时快照')
 }
 
+// PTC 的环境重置提醒是重复投递的 user 消息；在 pre-step 滤掉，其他 ptc-mode 上下文不受影响
+{
+	const resetText = (name, seeded = false) => '<system-reminder>\nThis session has a fresh persistent PTC environment for `' + name + '`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.' + (seeded ? ' The parent session has its own environment.' : '') + '\n</system-reminder>'
+	const reminder = text => ({ role: 'user', source: { kind: 'ptc-mode' }, content: [{ type: 'text', text }] })
+	const spill = { role: 'user', source: { kind: 'ptc-mode' }, content: [{ type: 'text', text: '{"path":"C:/tmp/out.txt","created":true}' }] }
+	const sameTextOtherSource = { ...reminder(resetText('run_code')), source: { kind: 'runtime-context' } }
+	for (const [key, apply] of [['yayan', applyYayan], ['cangjie', applyCangjie], ['maliang', applyMaliang]]) {
+		for (const enabled of [false, true]) {
+			setPresetState({ yayan: false, cangjie: false, maliang: false, [key]: enabled })
+			const { ctx, handlers } = harness()
+			apply(ctx)
+			const preStep = handlers.get('agent/pre-step')
+			const input = [spill, reminder(resetText('run_code')), reminder(resetText('cua_run_code', true)), sameTextOtherSource]
+			const step = await preStep({}, async () => ({ kind: 'enter', messages: input }))
+			ok(step.messages.length === 2 && step.messages[0] === spill && step.messages[1] === sameTextOtherSource, `${key} 开关=${enabled}：滤掉 PTC 环境重置提醒，保留其他 ptc-mode 上下文与非 ptc-mode 同文消息`)
+			ok(input.length === 4 && input[1].content[0].text === resetText('run_code'), `${key} 开关=${enabled}：不修改原消息数组`)
+			const untouched = { kind: 'enter', messages: [spill] }
+			ok(await preStep({}, async () => untouched) === untouched, `${key} 开关=${enabled}：无提醒时 pre-step 原样返回`)
+		}
+	}
+	setPresetState({ yayan: false, cangjie: false, maliang: false })
+}
+
 // 目标的原文可能恰好是词表中的英文，只有外层说明可以翻译。
 {
 	setPresetState({ cangjie: true })

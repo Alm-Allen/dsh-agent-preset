@@ -321,6 +321,16 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, exec
 	// Timeline 的优先级通知与审批策略变更通知是另外两种 user 注入，按各自的固定开头放行。
 	const INJECTED_PREFIXES = ['<system-reminder>', 'Timeline priority update:', 'The user changed the approval policy from']
 	const isInjectedBlock = (text) => INJECTED_PREFIXES.some(prefix => text.startsWith(prefix))
+	// PTC 的环境重置提醒在未被接纳时会每步重新提出，直到写入会话历史。
+	// tool-registry-ptc 没有关闭开关，所以在 pre-step 入口滤掉它；只认 source.kind 和固定开头，
+	// 不碰 spill 结果、图片输出等其他 ptc-mode 上下文。
+	const PTC_STATE_RESET_PREFIX = '<system-reminder>\nThis session has a fresh persistent PTC environment for `'
+	const isPtcStateResetNotice = (message) => message?.role === 'user'
+		&& message.source?.kind === 'ptc-mode'
+		&& Array.isArray(message.content)
+		&& message.content.some(block => block?.type === 'text'
+			&& typeof block.text === 'string'
+			&& block.text.startsWith(PTC_STATE_RESET_PREFIX))
 
 	const translateMessage = (message) => {
 		if (message === null || typeof message !== 'object' || message.role !== 'user') return message
@@ -612,6 +622,8 @@ export function createZhLayer({ presetKey, prose, patterns, docs, planMode, exec
 			if (decision?.kind === 'reject' || !Array.isArray(decision?.messages)) return decision
 			if (isAdvisorAgent(agent)) return decision
 			let messages = decision.messages
+			const keptMessages = messages.filter(message => !isPtcStateResetNotice(message))
+			if (keptMessages.length !== messages.length) messages = keptMessages
 			if (isPresetEnabled(presetKey)) {
 				const translated = messages.map(translateMessage)
 				if (translated.some((message, i) => message !== messages[i])) messages = translated

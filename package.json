@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-agent-preset",
-  "version": "2026.1215.3",
+  "version": "2026.1216.0",
   "description": "DSH 智能体预设支持分别汉化雅言、仓颉和马良。GPT 自动使用标准模式，子代理按模型自动选择预设，三个预设均引导智能体优先用 apply_patch 修改文本文件。",
   "type": "module",
   "license": "MIT",
