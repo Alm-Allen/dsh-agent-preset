@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Model-specific behavior guidance for system prompts and tool descriptions. New GPT sessions use Standard mode automatically."
+    "description": "Model-specific behavior guidance for system prompts and tool descriptions. New GPT sessions use Standard mode automatically; subagents select their preset by model."
   }
 }

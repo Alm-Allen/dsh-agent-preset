@@ -97,10 +97,11 @@ async function runAfterPreStep(context, next, timelineBySession) {
 	const { agent, signal, turn } = context
 	const result = await next()
 	if (result?.kind === 'reject' || !Array.isArray(result?.messages)) return result
-	if (isAdvisorAgent(agent)) return result
 	let messages = result.messages
 	const keptMessages = messages.filter(message => !isPtcStateResetNotice(message) && !isTimeContextSnapshot(message))
 	if (keptMessages.length !== messages.length) messages = keptMessages
+	// 顾问只豁免 Timeline 提醒，PTC 环境重置提醒和 time-context 快照同样要滤掉
+	if (isAdvisorAgent(agent)) return messages === result.messages ? result : { ...result, messages }
 	const timeline = timelineBySession.get(agent?.session)
 	if (timeline && timeline.signal === signal && !signal?.aborted) {
 		if (timeline.turn !== turn) timeline.noticeSeq = undefined

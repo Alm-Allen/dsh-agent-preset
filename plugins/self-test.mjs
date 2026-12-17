@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import { apply as applyAgentPreset, isGptAutoStandard } from './agent-preset.mjs'
+import { apply as applyAgentPreset, getAutoPreset } from './agent-preset.mjs'
 import {
 	COMMON_BOUNDARY,
 	GPT_BATCH_GUIDANCE,
@@ -107,6 +107,8 @@ ok(applyBaselineGuidance(applyDesc).includes('Prefer me (apply_patch)'), 'apply_
 const CUA_DESC = 'Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images.'
 const WITH_CUA = { ...BASE, tools: [{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object', properties: {} } }] }
 const gptCua = applyModelBehavior(WITH_CUA, gptContext)
+const advisorWithCua = applyModelBehavior(WITH_CUA, { ...gptContext, agent: advisorAgent })
+ok(advisorWithCua === WITH_CUA && !advisorWithCua.tools[0].description.includes(GPT_CUA_GUIDANCE), '顾问专用预设的 cua_run_code 工具描述也不被模型画像改写')
 ok(!applyModelTools(WITH_CUA, gptContext).sections.some(section => section.name.startsWith('model-behavior:')), 'tools 包装路径只改 tools，不碰 sections')
 ok(applyModelSections(WITH_CUA, gptContext).tools[0].description === CUA_DESC, 'sections 瀑布路径只改 sections，不碰最终 tools')
 const cuaDesc = gptCua.tools.find(tool => tool.name === 'cua_run_code').description
@@ -207,8 +209,14 @@ function host(rawTools = []) {
 	ok(await preStep({ agent: { session: { header: {} } } }, async () => untouched) === untouched, '无命中时返回原 decision 对象')
 	const rejected = { kind: 'reject', reason: 'x' }
 	ok(await preStep({ agent: {} }, async () => rejected) === rejected, 'reject 原样返回')
-	const advisorDecision = { kind: 'enter', messages: [ptc, time] }
-	ok(await preStep({ agent: { session: { header: { agentPreset: 'dsh-tools-advisor' } } } }, async () => advisorDecision) === advisorDecision, 'dsh-tools-advisor 的 pre-step 也精确豁免')
+	const advisorAgent = { session: { header: { agentPreset: 'dsh-tools-advisor' } } }
+	const advisorInput = [spill, ptc, seeded, sameText, time, user]
+	const advisorDecision = { kind: 'enter', messages: advisorInput }
+	const advisorStep = await preStep({ agent: advisorAgent }, async () => advisorDecision)
+	equal(advisorStep.messages, [spill, sameText, user], 'dsh-tools-advisor 的 pre-step 同样滤掉 PTC 重置提醒与 time-context 快照')
+	ok(advisorStep !== advisorDecision && advisorInput.length === 6 && advisorStep.messages[0] === spill, '顾问过滤返回新 decision，保留原消息对象与输入数组')
+	const advisorUntouched = { kind: 'enter', messages: [spill, user] }
+	ok(await preStep({ agent: advisorAgent }, async () => advisorUntouched) === advisorUntouched, '顾问 pre-step 无命中时仍原样返回')
 	ok(isPtcStateResetNotice(ptc) && isPtcStateResetNotice(seeded), 'PTC 环境重置提醒识别不同入口名')
 	ok(!isPtcStateResetNotice(spill) && !isPtcStateResetNotice(sameText), '只认 ptc-mode 的固定前缀')
 	ok(isTimeContextSnapshot(time) && !isTimeContextSnapshot(sameText), '只认 time-context 的时间快照')
@@ -292,7 +300,7 @@ function host(rawTools = []) {
 	ok(Object.isFrozen(escaped) && Object.isFrozen(escaped.source) && Object.isFrozen(escaped.content[0]), 'Timeline notice 结构与旧版一致并冻结')
 }
 
-// GPT 自动切标准模式：只保留这一条，DeepSeek 与其他模型不自动切换
+// 首轮自动选择：主代理只认 GPT→standard，子代理认 DeepSeek→ptc 和 GPT→standard
 {
 	const { ctx, handlers } = host([])
 	applyAgentPreset(ctx)
@@ -311,19 +319,27 @@ function host(rawTools = []) {
 		await Promise.all(maintenanceList)
 		equal(agent.ctx.preset, expected, `${model} 主代理首轮后预设为 ${expected}`)
 	}
-	ok(isGptAutoStandard('gpt-5', true) && isGptAutoStandard('openai/gpt-5', true) && isGptAutoStandard('deepseek-v4.1-flash', true) === false, 'isGptAutoStandard 区分主代理与子代理匹配')
+	equal(getAutoPreset('deepseek-v4.1-flash', true), 'ptc', 'DeepSeek 子代理自动选择 PTC')
+	equal(getAutoPreset('vendor/DeepSeek-R1', true), 'ptc', '模型 ID 任意位置含 DeepSeek 都选 PTC')
+	equal(getAutoPreset('gpt-deepseek-cross', true), 'ptc', '同时命中 DeepSeek 与 GPT 时优先选 PTC')
+	equal(getAutoPreset('gpt-5', true), 'standard', 'GPT 子代理自动选择 standard')
+	equal(getAutoPreset('openai/gpt-5', true), 'standard', '最后一段为 GPT 的子代理自动选择 standard')
+	equal(getAutoPreset('deepseek-v4.1-flash', false), undefined, 'DeepSeek 主代理不自动选择 PTC')
+	equal(getAutoPreset('claude-sonnet', true), undefined, '其他模型子代理不自动选择预设')
 	const descriptorEvent = (provider, seq) => ({ type: 'subagent/descriptor', seq, data: { version: 3, mode: 'continuable', provider, label: 'child' } })
 	const subagentSession = (provider = 'spawn') => ({ header: { parentSession: 'parent', origin: 'subagent' }, lastTurn: 0, snapshotEvents: () => [descriptorEvent(provider, 0)], isOwnSeq: () => true })
 	const subagentMessage = { source: { kind: 'agent-message' } }
 	for (const [model, preset, expected] of [
 		['GPT', 'ptc', 'standard'], ['openai/gpt-5', 'ptc', 'standard'], ['vendor/openai/GPT-5', 'cordis', 'standard'],
-		['deepseek-v4.1-flash', 'standard', 'standard'], ['vendor/DeepSeek-R1', 'cordis', 'cordis'], ['claude-sonnet', 'ptc', 'ptc'],
+		['deepseek-v4.1-flash', 'standard', 'ptc'], ['vendor/DeepSeek-R1', 'cordis', 'ptc'],
+		['xdeepseekx', 'standard', 'ptc'], ['gpt-deepseek-cross', 'standard', 'ptc'], ['deepseek-v4.1-flash', 'ptc', 'ptc'],
+		['claude-sonnet', 'ptc', 'ptc'], ['claude-sonnet', 'cordis', 'cordis'], [undefined, 'ptc', 'ptc'],
 	]) {
 		const maintenanceList = []
 		const agent = { ctx: { preset }, session: subagentSession(), inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ provider: 'p', model }) },
 			runMaintenance(task) { const pending = task(); maintenanceList.push(pending); return pending } }
 		inserted({ agent, message: subagentMessage }); inserted({ agent, message: subagentMessage })
-		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 子代理只在 GPT 时尝试切标准`)
+		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 子代理只在 GPT 或 DeepSeek 时尝试切换预设`)
 		await Promise.all(maintenanceList); equal(agent.ctx.preset, expected, `${model} 子代理首轮后预设为 ${expected}`)
 	}
 	let attempts = 0

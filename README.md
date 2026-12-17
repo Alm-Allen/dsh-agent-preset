@@ -1,13 +1,13 @@
 # 智能体预设（dsh-agent-preset）
 
-DSH 的按模型行为优化提示词插件。它不再提供提示词汉化，也不新增或覆盖任何 Agent 预设；只按模型向系统提示词和工具描述注入少量行为引导。
+DSH 的按模型行为优化提示词插件。它不再提供提示词汉化，也不新增或覆盖任何 Agent 预设；按模型向系统提示词和工具描述注入少量行为引导，并按模型自动选择会话预设。
 
 ## 做什么
 
 - **GPT 画像**：在系统提示词末尾追加一句 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.` 的批量调用引导；当最终工具列表里有 `cua_run_code` 时，只在它的 description 末尾追加 `Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.`
 - **通用基线**：所有模型都得到一段安全边界；`apply_patch` 优先、文件写入限制和子代理启动后停等这些通用约定保留。
-- **GPT 新会话自动使用标准模式**：新会话发送首条消息时，模型 ID 以 `gpt` 开头（忽略大小写）会切到标准模式（standard）；这条规则独立于模型画像提示词。首轮开始后再换模型不会自动切换。子代理只在模型 ID 以 `gpt` 开头或最后一段以 `gpt` 开头时切 standard，其他模型继承父代理。`subagent_fork` 始终继承父代理；`dsh-tools-advisor` 精确豁免。
-- **保留运行时上下文屏蔽**：bundle 层继续禁用 `dsh-harness-dev-context`（不注入检出目录和 Web GUI 的 section 与两条运行时上下文）；宿主 `agent/pre-step` 过滤 PTC 环境重置提醒和 `time-context` 时间快照，其他 `ptc-mode` 上下文（spill、图片等）保留，`dsh-tools-advisor` 精确豁免。
+- **按模型自动选择预设**：新会话发送首条消息时，主代理模型 ID 以 `gpt` 开头（忽略大小写）会切到标准模式（standard），其他模型保留手动选择的模式或默认模式；首轮开始后再换模型不会自动切换。真实子代理的模型 ID 任意位置包含 `deepseek`（不区分大小写，优先级最高）时切到 PTC 模式（ptc）；模型 ID 以 `gpt` 开头或最后一段以 `gpt` 开头时切 standard；其他模型继承父代理。`subagent_fork` 始终继承父代理；`dsh-tools-advisor` 精确豁免。
+- **保留运行时上下文屏蔽**：bundle 层继续禁用 `dsh-harness-dev-context`（不注入检出目录和 Web GUI 的 section 与两条运行时上下文）；宿主 `agent/pre-step` 过滤 PTC 环境重置提醒和 `time-context` 时间快照，其他 `ptc-mode` 上下文（spill、图片等）保留，同一过滤也覆盖 `dsh-tools-advisor`，不影响其自动预设选择、模型画像与 Timeline 进度提醒的豁免。
 - **Timeline 独立进度提醒**：`timeline:maintenance` 的上下文预投影清空正文，等 `refreshContext` 时再作为一条独立的 `timeline-maintenance` user notice 放进本步消息；已提交且未被替换的提醒不重复发送，`timeline_tasks` 成功后重新计。
 
 原本三套汉化层、三套汉化开关、汉化词条和覆盖率审计已删除。迁移后不再有「开关关闭也注入英文行为提示词」的分支：插件启用即按模型画像注入。
@@ -55,7 +55,7 @@ dsh plugin --profile web add @alm-allen/dsh-agent-preset
 
 ## 兼容性
 
-当前基准是 DSH **0.3.0-rc.2**。本包只通过 bundle patch 插入自己的宿主插件，不复制、不替换 shipped 的 standard / ptc / cordis / minimal 预设；只在 bundle 顶层禁用 `dsh-harness-dev-context`。DSH 升级时需复核 system-prompt 的 `assemble` 覆盖顺序、`AssembleContext.modelSelection`、`refreshContext` 的 `timeline:maintenance` 上下文以及 `agent/pre-step` 的两条提醒前缀。
+当前基准是 DSH **0.3.0-rc.3**。本包只通过 bundle patch 插入自己的宿主插件，不复制、不替换 shipped 的 standard / ptc / cordis / minimal 预设；只在 bundle 顶层禁用 `dsh-harness-dev-context`。DSH 升级时需复核 system-prompt 的 `assemble` 覆盖顺序、`AssembleContext.modelSelection`、`refreshContext` 的 `timeline:maintenance` 上下文以及 `agent/pre-step` 的两条提醒前缀。0.3.0-rc.3 的原文匹配锚点已逐条确认仍能命中。
 
 ## 开发
 
@@ -75,7 +75,7 @@ dsh-agent-preset/
 ├── package.json              插件清单、bundle patch
 ├── cordis.patch.yml          只插入 agent-preset 宿主插件
 ├── plugins/
-│   ├── agent-preset.mjs      主入口：GPT 自动切标准 + 安装模型画像
+│   ├── agent-preset.mjs      主入口：按模型自动选择预设 + 安装模型画像
 │   ├── model-behavior.mjs    模型画像、文本注入与 systemPrompt.assemble 包装
 │   ├── context-hygiene.mjs   上下文过滤与 Timeline 独立进度提醒
 │   └── self-test.mjs         离线自测

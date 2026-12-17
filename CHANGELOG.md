@@ -1,5 +1,20 @@
 # Changelog
 
+## [2026.1217.0] - 2026-12-17
+
+### 顾问子代理的运行时上下文过滤
+
+- **修复 `dsh-tools-advisor` 下 `ptc-mode` 环境重置提醒反复注入。** 顾问子代理也走 `agent/pre-step` 的固定前缀过滤，不再漏掉全局 `cua_run_code` PTC 注册表生成的环境重置提醒（`This session has a fresh persistent PTC environment for ...`）和 `time-context` 快照；其他 `ptc-mode` 上下文（spill、图片等）照常保留。顾问的模型画像与 Timeline 进度提醒豁免不变。
+
+### DSH 0.3.0-rc.3 兼容性复核
+
+- **基准升到 DSH 0.3.0-rc.3，无需运行时代码适配。** 对照官方 `dsh-v0.3.0-rc.2` 到 `dsh-v0.3.0-rc.3` 的源码并逐条核对 `v0.3.0-rc.2` 的四条升级指南：本插件使用的 systemPrompt 组装瀑布、`AssembleContext.modelSelection`、`refreshContext` 的 `timeline:maintenance` 上下文和 `agent/pre-step` 提醒前缀均未改变。`applyBaselineGuidance` 的 8 个原文匹配锚点在 rc3 源码中仍能命中，所在文件与 rc2 逐字相同。
+- **rc.3 的四个变更不触及本插件。** Chat 工具限制与可选工作目录上下文属于 shipped 预设；cua 默认开启和 `computer-use` 技能默认注册只扩大 `cua_run_code` 的可用范围，插件仍按最终工具列表里的实际工具名追加引导；cua 的旧构建清理只涉及源码构建目录。
+
+### 子代理按模型自动选择预设
+
+- **恢复子代理按模型自动选择预设。** 真实子代理的模型 ID 任意位置包含 `deepseek`（不区分大小写，优先级最高）时切到 PTC 模式（ptc）；模型 ID 以 `gpt` 开头或最后一段以 `gpt` 开头时切 standard；其他模型继承父代理。只恢复 DeepSeek→PTC 与 GPT→standard，不恢复旧版其他模型→默认预设的回退。`subagent_fork` 与 `dsh-tools-advisor` 的既有豁免不变。
+
 ## [2026.1216.1] - 2026-12-16
 
 ### 破坏性重构：改为按模型画像注入行为优化提示词

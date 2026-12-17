@@ -1,5 +1,5 @@
 /**
- * dsh-agent-preset：按模型画像注入行为优化提示词，并按既有规则处理 GPT 新会话的预设选择。
+ * dsh-agent-preset：按模型画像注入行为优化提示词，并按模型处理主代理和子代理的预设选择。
  */
 import { ADVISOR_SUBAGENT_PRESET, installModelBehavior } from './model-behavior.mjs'
 import { installContextHygiene } from './context-hygiene.mjs'
@@ -7,11 +7,18 @@ import { installContextHygiene } from './context-hygiene.mjs'
 /** Cordis 插件名；同时是 profile 里的条目 id。 */
 export const name = 'agent-preset'
 
-/** 首轮自动选择只保留 GPT → 标准模式这一条。 */
+/** GPT 模型匹配：主代理只认开头，子代理也认最后一段。 */
 export function isGptAutoStandard(model, isSubagent) {
 	if (typeof model !== 'string') return false
 	const modelName = model.slice(model.lastIndexOf('/') + 1)
 	return /^gpt/i.test(model) || (isSubagent && /^gpt/i.test(modelName))
+}
+
+/** 子代理按模型选择预设：DeepSeek → PTC，GPT → standard，其他模型继承父代理。 */
+export function getAutoPreset(model, isSubagent) {
+	if (typeof model !== 'string') return
+	if (isSubagent && /deepseek/i.test(model)) return 'ptc'
+	if (isGptAutoStandard(model, isSubagent)) return 'standard'
 }
 
 export function apply(ctx) {
@@ -41,16 +48,17 @@ export function apply(ctx) {
 				if (!provider?.capabilities.agentPreset || provider.inheritsParentContext) return
 			}
 
-			if (!isGptAutoStandard(model, isSubagent)) return
+			const presetToSelect = getAutoPreset(model, isSubagent)
+			if (!presetToSelect) return
 			const preset = scope.agentPresets.composedPreset(agent.ctx)
-			if (!preset || preset === 'standard') return
+			if (!preset || preset === presetToSelect) return
 
 			// 入队通知先于首轮唤醒，必须同步进入维护阶段，等预设切换完成再启动首轮
 			switchingAgents.add(agent)
 			try {
-				await agent.runMaintenance(() => scope.agentPresets.select(agent, 'standard'))
+				await agent.runMaintenance(() => scope.agentPresets.select(agent, presetToSelect))
 			} catch (error) {
-				scope.logger.warn(`会话 ${agent.id} 自动切换预设 standard 失败：${error}`)
+				scope.logger.warn(`会话 ${agent.id} 自动切换预设 ${presetToSelect} 失败：${error}`)
 			} finally {
 				switchingAgents.delete(agent)
 				refreshContextHygiene()
