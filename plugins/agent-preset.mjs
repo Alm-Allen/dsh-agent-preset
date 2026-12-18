@@ -1,7 +1,7 @@
 /**
  * dsh-agent-preset：按模型画像注入行为优化提示词，并按模型处理主代理和子代理的预设选择。
  */
-import { ADVISOR_SUBAGENT_PRESET, installModelBehavior } from './model-behavior.mjs'
+import { ADVISOR_SUBAGENT_PRESET, BLOCKED_FILE_TOOLS, installModelBehavior } from './model-behavior.mjs'
 import { installContextHygiene } from './context-hygiene.mjs'
 
 /** Cordis 插件名；同时是 profile 里的条目 id。 */
@@ -21,7 +21,31 @@ export function getAutoPreset(model, isSubagent) {
 	if (isGptAutoStandard(model, isSubagent)) return 'standard'
 }
 
+function restrictFileTools(ctx) {
+	// 预设工具由代理继承，限制在原生声明和 PTC 绑定生成前生效
+	const restrictions = new Map()
+	function restrict(agent) {
+		if (restrictions.has(agent)) return
+		restrictions.set(agent, agent.ctx.tools.restrict({ deny: BLOCKED_FILE_TOOLS }))
+	}
+	ctx.effect(() => () => {
+		for (const dispose of restrictions.values()) dispose()
+		restrictions.clear()
+	}, 'agent-preset: file tool restrictions')
+	ctx.on('agent/created', ({ agent }) => restrict(agent), { global: true })
+	ctx.on('agent/disposed', ({ agent }) => {
+		const dispose = restrictions.get(agent)
+		restrictions.delete(agent)
+		dispose?.()
+	}, { global: true })
+	for (const agent of ctx.agents.list()) restrict(agent)
+
+	// 代理本地注册的同名工具不受继承限制
+	ctx.tools.guard(exec => BLOCKED_FILE_TOOLS.includes(exec.name) ? 'Unknown tool.' : undefined)
+}
+
 export function apply(ctx) {
+	ctx.inject(['agents', 'tools'], restrictFileTools)
 	ctx.inject(['systemPrompt', 'agents', 'agentPresets'], scope => {
 		installModelBehavior(scope)
 		const refreshContextHygiene = installContextHygiene(scope)

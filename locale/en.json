@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Model-specific behavior guidance for system prompts and tool descriptions. New GPT sessions use Standard mode automatically; subagents select their preset by model."
+    "description": "Model-specific guidance. New GPT sessions use Standard mode; subagents select their preset by model. Disables edit and write for all agents, leaving apply_patch as the only built-in file modification tool."
   }
 }

@@ -6,6 +6,7 @@
  */
 
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
+export const BLOCKED_FILE_TOOLS = Object.freeze(['edit', 'write'])
 
 export const COMMON_BOUNDARY = 'Do reversible work that is part of the current request (reading files, editing code, running tests, cleaning up temporary files you created in this session) directly; for irreversible or out-of-scope operations (deleting or overwriting user data, rewriting git history, modifying global configuration or credentials, installing dependencies, operating on content outside the workspace, etc.), ask the user first.'
 
@@ -18,7 +19,7 @@ export const NON_GPT_BATCH_GUIDANCE = GPT_BATCH_GUIDANCE
 export const RUN_CODE_GUIDANCE = 'run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.'
 
 const SUBAGENT_WAIT_EN = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
-const WRITE_LIMIT_EN = 'Do not write files using Python, shell scripts, or similar methods.'
+const WRITE_LIMIT_EN = 'Do not use Python, shell scripts, or similar methods for these file operations.'
 
 const COMMON_SECTION_NAME = 'model-behavior:common'
 const GPT_SECTION_NAME = 'model-behavior:gpt'
@@ -47,23 +48,20 @@ function readModelId(context) {
 	return typeof current?.model === 'string' ? current.model : undefined
 }
 
+function applyFileGuidance(text) {
+	if (typeof text !== 'string' || text.length === 0) return text
+	return text
+		.replace('Prefer apply_patch over separate edit calls for changes across files or separated regions.', 'Use apply_patch for file changes.')
+		.replace('prefer shell/read/write/edit for bounded one-shot operations.', 'prefer shell/read/apply_patch for bounded one-shot operations.')
+		.replace('Filter its lines in memory, or save it with await tools.write({ file_path: path, content: tree }) to a new workspace file. Search its contents with tools.grep({ path, pattern }) and use tools.read around a matching line.', 'Filter its lines in memory.')
+		.replace('Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.',
+			`Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and single changes. ${WRITE_LIMIT_EN} Group related changes in one patch.`)
+}
+
 /** 这些是跨模型的通用工作约定，不随模型画像变化。 */
 export function applyBaselineGuidance(text) {
 	if (typeof text !== 'string' || text.length === 0) return text
-	let guided = text
-
-	if (guided.includes(' and continue useful work while they run.')) {
-		guided = guided.replaceAll(' and continue useful work while they run.', `. ${SUBAGENT_WAIT_EN}`)
-	}
-
-	if (guided.includes('Create, update, delete, or move UTF-8 text files with one patch;')) {
-		guided = guided.replace(
-			'; prefer it over multiple edit calls when a change spans several files or separated regions.',
-			`. Always use apply_patch for these operations, including new files, full replacements, and even single edits; do not use edit or write. ${WRITE_LIMIT_EN} Group related changes in one patch.`,
-		)
-	}
-
-	return guided
+	return applyFileGuidance(text).replaceAll(' and continue useful work while they run.', `. ${SUBAGENT_WAIT_EN}`)
 }
 
 function mapSchemaDescriptions(schema, mapText, depth = 8) {
@@ -121,8 +119,12 @@ function getDeclaredTools(context) {
 	return context.toolStep.declarations
 }
 
-function applyToTool(tool, gpt) {
+function applyToTool(tool, gpt, advisor) {
 	if (tool === null || typeof tool !== 'object') return tool
+	if (advisor) {
+		const description = applyFileGuidance(tool.description)
+		return description === tool.description ? tool : { ...tool, description }
+	}
 	let changed = false
 	const next = { ...tool }
 	let description = applyBaselineGuidance(tool.description)
@@ -155,18 +157,24 @@ function setOwnedSection(sections, name, order, text) {
 
 export function applyModelSections(assembly, context) {
 	if (assembly === null || typeof assembly !== 'object') return assembly
-	if (isAdvisorAgent(context?.agent)) return assembly
-	const gpt = isGptModel(readModelId(context))
 	if (!Array.isArray(assembly.sections)) return assembly
-	let nextSections = assembly.sections
-	// PromptPresentation 不含 tools；宿主只对同一 scope 的 toolStep 提供本步最终声明
-	const declaredTools = getDeclaredTools(context)
+	const advisor = isAdvisorAgent(context?.agent)
 	const mapped = assembly.sections.map(section => {
 		if (section === null || typeof section !== 'object' || typeof section.text !== 'string') return section
-		const text = applyBaselineGuidance(section.text)
+		// 空文本撤销旧会话的指导，省略 section 会让旧指导继续生效
+		if (section.name === 'tool:edit' || section.name === 'tool:write') return section.text ? { ...section, text: '' } : section
+		let text = advisor ? applyFileGuidance(section.text) : applyBaselineGuidance(section.text)
+		// 仅兜底代理本地同名注册，匹配 SDK 两张类型表的顶层成员及其单行说明
+		if (section.name === 'tools:sdk' && /^  (?:edit|write):/m.test(text)) {
+			text = text.replace(/^(?:  \/\*\* .* \*\/\n)?  (?:edit|write): .*\n(?:    .*\n|  \}.*\n)*/gm, '')
+		}
 		return text === section.text ? section : { ...section, text }
 	})
-	if (mapped.some((section, index) => section !== assembly.sections[index])) nextSections = mapped
+	let nextSections = mapped.every((section, index) => section === assembly.sections[index]) ? assembly.sections : mapped
+	if (advisor) return nextSections === assembly.sections ? assembly : { ...assembly, sections: nextSections }
+	const gpt = isGptModel(readModelId(context))
+	// PromptPresentation 不含 tools；宿主只对同一 scope 的 toolStep 提供本步最终声明
+	const declaredTools = getDeclaredTools(context)
 	nextSections = setOwnedSection(nextSections, COMMON_SECTION_NAME, COMMON_SECTION_ORDER, COMMON_BOUNDARY)
 	// DSH 的系统提示词是增量提交：模型切走时不能省略旧 section，要用同名空文本撤销
 	nextSections = setOwnedSection(nextSections, GPT_SECTION_NAME, GPT_SECTION_ORDER, gpt ? GPT_BATCH_GUIDANCE : '')
@@ -177,11 +185,15 @@ export function applyModelSections(assembly, context) {
 
 export function applyModelTools(assembly, context) {
 	if (assembly === null || typeof assembly !== 'object') return assembly
-	if (isAdvisorAgent(context?.agent)) return assembly
-	const gpt = isGptModel(readModelId(context))
 	if (!Array.isArray(assembly.tools)) return assembly
-	const mapped = assembly.tools.map(tool => applyToTool(tool, gpt))
-	let nextAssembly = mapped.every((tool, index) => tool === assembly.tools[index]) ? assembly : { ...assembly, tools: mapped }
+	const advisor = isAdvisorAgent(context?.agent)
+	const gpt = !advisor && isGptModel(readModelId(context))
+	const mapped = assembly.tools
+		.filter(tool => !BLOCKED_FILE_TOOLS.includes(tool?.name))
+		.map(tool => applyToTool(tool, gpt, advisor))
+	const unchanged = mapped.length === assembly.tools.length && mapped.every((tool, index) => tool === assembly.tools[index])
+	let nextAssembly = unchanged ? assembly : { ...assembly, tools: mapped }
+	if (advisor) return nextAssembly
 	if (!gpt && Array.isArray(assembly.sections) && assembly.sections.some(section => section?.name === NON_GPT_BATCH_SECTION_NAME)) {
 		const hasRunCode = hasRunCodeGuidanceAnchor(assembly.tools, getDeclaredTools(context))
 		if (hasRunCode) {

@@ -100,7 +100,7 @@ ok(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'gpt-5' }, ag
 ok(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'deepseek' }, agent: { model: { current: () => ({ model: 'gpt-5' }) } } }), 'model-behavior:gpt') === '', '旧 modelSelection 不会被实时模型覆盖')
 ok(sectionText(applyModelBehavior(BASE, { agent: { model: { current: () => ({ model: 'gpt-5' }) } } }), 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, '没有 modelSelection 时回退实时模型')
 const advisorAgent = { session: { header: { agentPreset: 'dsh-tools-advisor' } } }
-ok(applyModelBehavior(BASE, { ...gptContext, agent: advisorAgent }) === BASE, '顾问专用预设完全豁免')
+ok(applyModelBehavior(BASE, { ...gptContext, agent: advisorAgent }) === BASE, '顾问专用预设豁免模型画像')
 
 // 通用行为约定：子代理等待与 apply_patch，按原句做最小增补
 const waitText = 'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8.'
@@ -111,27 +111,34 @@ const nativeWriteDesc = 'Create or fully replace a UTF-8 text file.'
 const nativeWriteGuidance = 'Read an existing file before overwriting it with write and prefer edit for targeted changes.'
 const nativeEditDesc = 'Edit an existing UTF-8 text file by replacing literal text.'
 const nativeEditGuidance = 'Read a file before editing it unless you just created or edited it in this session.'
-for (const [label, text] of [
-	['write 描述', nativeWriteDesc],
-	['write guidance', nativeWriteGuidance],
-	['edit 描述', nativeEditDesc],
-	['edit guidance', nativeEditGuidance],
-]) equal(applyBaselineGuidance(text), text, label + '不再注入')
 const applyDesc = 'Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.'
-const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and even single edits; do not use edit or write. Do not write files using Python, shell scripts, or similar methods. Group related changes in one patch.'
+const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and single changes. Do not use Python, shell scripts, or similar methods for these file operations. Group related changes in one patch.'
 equal(applyBaselineGuidance(applyDesc), applyOut, 'apply_patch 描述统一要求使用 apply_patch 并保留写入限制')
 ok(applyBaselineGuidance(applyOut) === applyOut, 'apply_patch 引导幂等')
 const fileTools = [
 	{ name: 'write', description: nativeWriteDesc, parameters: { type: 'object', properties: {} } },
 	{ name: 'edit', description: nativeEditDesc, parameters: { type: 'object', properties: {} } },
 	{ name: 'apply_patch', description: applyDesc, parameters: { type: 'object', properties: {} } },
+	...BASE.tools, { name: 'read_image' }, { name: 'todo_write' }, { name: 'schedule_edit' },
 ]
-const fileAssembly = { ...BASE, tools: fileTools }
-for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext]]) {
+const fileAssembly = { ...BASE, tools: fileTools, sections: [
+	{ name: 'tool:write', text: nativeWriteGuidance },
+	{ name: 'tool:edit', text: nativeEditGuidance },
+	{ name: 'tool:apply_patch', text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough context.' },
+	{ name: 'tool:pty', text: 'Use a terminal; prefer shell/read/write/edit for bounded one-shot operations.' },
+] }
+for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext], ['顾问', { agent: advisorAgent }], ['未知模型', {}]]) {
 	const applied = applyModelBehavior(fileAssembly, context)
 	equal(applied.tools.find(tool => tool.name === 'apply_patch').description, applyOut, label + ' 的 apply_patch 描述统一要求使用 apply_patch')
-	ok(applied.tools.find(tool => tool.name === 'write').description === nativeWriteDesc && applied.tools.find(tool => tool.name === 'edit').description === nativeEditDesc, label + ' 不向 edit、write 工具描述注入文本')
+	equal(applied.tools.map(tool => tool.name), ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit'], label + ' 只移除精确同名的 edit 和 write')
+	equal(sectionText(applied, 'tool:write'), '', label + ' 撤销 write 指导')
+	equal(sectionText(applied, 'tool:edit'), '', label + ' 撤销 edit 指导')
+	equal(sectionText(applied, 'tool:apply_patch'), 'Use apply_patch for file changes. Give every hunk enough context.', label + ' 补丁指导不提 edit')
+	equal(sectionText(applied, 'tool:pty'), 'Use a terminal; prefer shell/read/apply_patch for bounded one-shot operations.', label + ' 终端指导不提旧工具')
+	ok(applyModelBehavior(applied, context) === applied, label + ' 重复限制文件工具不改变结果')
 }
+ok(fileTools.length === 7 && fileAssembly.sections[0].text === nativeWriteGuidance, '不修改共享定义和原始提示')
+ok(applyModelTools({ tools: [{ name: 'write' }] }, gptContext).tools.length === 0, '列表只含禁用工具时也会清空')
 
 // cua_run_code：只看实际工具名与 GPT 画像，只追加 cua_run_code 的描述
 const CUA_DESC = 'Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images.'
@@ -184,7 +191,8 @@ function host(rawTools = []) {
 		},
 		effect(effect) { const dispose = effect(); effects.push(dispose); return typeof dispose === 'function' ? dispose : () => {} },
 		logger: { warn() {} },
-		agents: { turnBoundaryOf: session => ({ lastTurn: session.lastTurn ?? 0 }) },
+		agents: { list: () => [], turnBoundaryOf: session => ({ lastTurn: session.lastTurn ?? 0 }) },
+		tools: { guard(handler) { handlers.set('guard', handler) } },
 		agentPresets: {
 			defaultId: 'cordis',
 			composedPreset: agentCtx => agentCtx.preset,
@@ -217,6 +225,38 @@ function host(rawTools = []) {
 	}
 	ctx.inject = (_services, setup) => setup(ctx)
 	return { ctx, handlers, handlerOptions, effects }
+}
+
+{
+	const { ctx, handlers, effects } = host(fileTools)
+	const active = new Set()
+	function mockAgent(preset) {
+		function restrict({ deny }) {
+			equal(deny, ['edit', 'write'], preset + ' 在工具解析前禁用两个文件工具')
+			assert.ok(!active.has(agent))
+			active.add(agent)
+			return () => assert.ok(active.delete(agent))
+		}
+		const agent = { session: { header: { agentPreset: preset } }, ctx: { tools: { restrict } } }
+		return agent
+	}
+	const existing = mockAgent('standard')
+	ctx.agents.list = () => [existing]
+	applyAgentPreset(ctx)
+	ok(active.has(existing), '插件加载时覆盖已有代理')
+	for (const preset of ['ptc', 'cordis', 'dsh-tools-advisor', 'custom']) {
+		const agent = mockAgent(preset)
+		handlers.get('agent/created')({ agent })
+		handlers.get('agent/created')({ agent })
+		ok(active.has(agent), preset + ' 创建和恢复都只注册一次')
+		handlers.get('agent/disposed')({ agent })
+		ok(!active.has(agent), preset + ' 销毁时释放限制')
+	}
+	for (const { name } of fileTools) equal(!!handlers.get('guard')({ name }), ['edit', 'write'].includes(name), '同名本地注册调用守卫：' + name)
+	const assembled = await ctx.systemPrompt.assemble({ agent: advisorAgent })
+	equal(assembled.tools.map(tool => tool.name), ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit'], '顾问最终工具声明同样过滤')
+	for (const dispose of effects) dispose()
+	equal(active.size, 0, '卸载插件时释放所有存活代理的限制')
 }
 
 {
@@ -421,14 +461,14 @@ function host(rawTools = []) {
 {
 	const { ctx, effects } = host([{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object' } }])
 	applyAgentPreset(ctx)
+	const first = effects.splice(0)
 	applyAgentPreset(ctx)
-	effects[0]()
+	for (const dispose of first) dispose()
 	const still = await ctx.systemPrompt.assemble(gptContext)
 	ok(still.tools[0].description.endsWith(GPT_CUA_GUIDANCE), '卸掉一个安装者后另一个安装者的工具描述包装仍生效')
-	effects[2]()
+	for (const dispose of effects) dispose()
 	const gone = await ctx.systemPrompt.assemble(gptContext)
 	ok(!gone.tools[0].description.includes(GPT_CUA_GUIDANCE), '最后一个安装者卸载后恢复原方法')
-	effects[1](); effects[3]()
 }
 
 // 删除的 DeepSeek 专项扩写与汉化词条不得残留于运行时代码
