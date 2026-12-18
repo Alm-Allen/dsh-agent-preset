@@ -1,5 +1,17 @@
 # Changelog
 
+## [2026.1218.0] - 2026-12-18
+
+### 文件操作统一使用 apply_patch
+
+- **取消 `edit`、`write`、`read` 的提示词注入。** 不再向这些工具的 guidance 或工具描述追加 `apply_patch` 偏好和写入限制文本。
+- **`apply_patch` 描述改为全局统一要求。** 文件创建、修改、删除、移动一律使用 `apply_patch`，包括新建、整体替换和单处修改；不要使用 `edit`、`write` 或 Python / shell 写文件，相关限制并入同一段提示。
+
+### 非 GPT 画像的批量调用引导
+
+- **非 GPT 画像使用 GPT 同款的一句话批量引导。** `model-behavior:non-gpt` section 写同一句 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.`；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时末尾追加一句话 `run_code` 工作流引导，并清空该 section。GPT 画像原有引导与模型切换行为不变。
+- **修复非 GPT 的 `run_code` 锚点未清空 `model-behavior:non-gpt` 的问题。** 瀑布的 `PromptPresentation` 不带 `tools`，改为读取 `context.toolStep.declarations` 判断本步最终声明，在 `systemUpdates` 捕获 `renderedSections` 之前清空普通批量 section；补充覆盖该真实组装路径的回归测试。
+
 ## [2026.1217.0] - 2026-12-17
 
 ### 顾问子代理的运行时上下文过滤

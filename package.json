@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-agent-preset",
-  "version": "2026.1217.0",
+  "version": "2026.1218.0",
   "description": "DSH 的按模型行为优化提示词插件：向系统提示词和工具描述注入少量按模型划分的行为引导；GPT 新会话自动使用标准模式，子代理按模型自动选择预设。",
   "type": "module",
   "license": "MIT",

@@ -13,15 +13,20 @@ export const GPT_BATCH_GUIDANCE = 'When possible, batch independent tool calls t
 
 export const GPT_CUA_GUIDANCE = "Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface."
 
+export const NON_GPT_BATCH_GUIDANCE = GPT_BATCH_GUIDANCE
+
+export const RUN_CODE_GUIDANCE = 'run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.'
+
 const SUBAGENT_WAIT_EN = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
 const WRITE_LIMIT_EN = 'Do not write files using Python, shell scripts, or similar methods.'
-const EDIT_PREFERENCE_EN = 'Prefer apply_patch over edit even for a single change. Use edit when a patch is unavailable or unsuitable.'
-const WRITE_PREFERENCE_EN = 'Prefer apply_patch for new files, full replacements, and targeted changes. Use write only for creating or replacing files when a patch is unavailable or unsuitable.'
 
 const COMMON_SECTION_NAME = 'model-behavior:common'
 const GPT_SECTION_NAME = 'model-behavior:gpt'
 const COMMON_SECTION_ORDER = 5100
 const GPT_SECTION_ORDER = 5101
+const NON_GPT_BATCH_SECTION_NAME = 'model-behavior:non-gpt'
+const NON_GPT_BATCH_SECTION_ORDER = 5102
+const RUN_CODE_GUIDANCE_ANCHOR = 'Execute a TypeScript program against the available tools.'
 
 export function isAdvisorAgent(agent) {
 	return agent?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET
@@ -54,24 +59,8 @@ export function applyBaselineGuidance(text) {
 	if (guided.includes('Create, update, delete, or move UTF-8 text files with one patch;')) {
 		guided = guided.replace(
 			'; prefer it over multiple edit calls when a change spans several files or separated regions.',
-			'. Prefer me (apply_patch) over edit or write for new files, full replacements, and even single edits. Group related changes in one patch.',
+			`. Always use apply_patch for these operations, including new files, full replacements, and even single edits; do not use edit or write. ${WRITE_LIMIT_EN} Group related changes in one patch.`,
 		)
-	}
-
-	if (!guided.includes(WRITE_LIMIT_EN)) {
-		if (guided.includes('Create or fully replace a UTF-8 text file.')) {
-			guided = guided.replace('Create or fully replace a UTF-8 text file.', sentence => `${sentence} ${WRITE_PREFERENCE_EN} ${WRITE_LIMIT_EN}`)
-		}
-		if (guided.includes('Edit an existing UTF-8 text file by replacing literal text.')) {
-			guided = guided.replace('Edit an existing UTF-8 text file by replacing literal text.', sentence => `${sentence} ${EDIT_PREFERENCE_EN} ${WRITE_LIMIT_EN}`)
-		}
-		if (guided.includes('Read a file before editing it unless you just created or edited it in this session.')) {
-			guided = `${guided} ${EDIT_PREFERENCE_EN} ${WRITE_LIMIT_EN}`
-		}
-		if (guided.includes('Read an existing file before overwriting it with write')) {
-			guided = guided.replace(' and prefer edit for targeted changes.', '.')
-			guided = `${guided} ${WRITE_PREFERENCE_EN} ${WRITE_LIMIT_EN}`
-		}
 	}
 
 	return guided
@@ -123,11 +112,23 @@ function mapSchemaDescriptions(schema, mapText, depth = 8) {
 	return changed ? next : schema
 }
 
+function hasRunCodeGuidanceAnchor(...toolLists) {
+	return toolLists.some(tools => Array.isArray(tools) && tools.some(tool => typeof tool?.description === 'string' && tool.description.includes(RUN_CODE_GUIDANCE_ANCHOR)))
+}
+
+function getDeclaredTools(context) {
+	if (context?.toolStep === undefined || context.toolStep.agent !== context.scope) return undefined
+	return context.toolStep.declarations
+}
+
 function applyToTool(tool, gpt) {
 	if (tool === null || typeof tool !== 'object') return tool
 	let changed = false
 	const next = { ...tool }
 	let description = applyBaselineGuidance(tool.description)
+	if (!gpt && typeof description === 'string' && description.includes(RUN_CODE_GUIDANCE_ANCHOR) && !description.includes(RUN_CODE_GUIDANCE)) {
+		description = `${description}\n\n${RUN_CODE_GUIDANCE}`
+	}
 	if (gpt && tool.name === 'cua_run_code' && typeof description === 'string' && !description.includes(GPT_CUA_GUIDANCE)) {
 		description = description.length === 0 ? GPT_CUA_GUIDANCE : `${description} ${GPT_CUA_GUIDANCE}`
 	}
@@ -158,6 +159,8 @@ export function applyModelSections(assembly, context) {
 	const gpt = isGptModel(readModelId(context))
 	if (!Array.isArray(assembly.sections)) return assembly
 	let nextSections = assembly.sections
+	// PromptPresentation 不含 tools；宿主只对同一 scope 的 toolStep 提供本步最终声明
+	const declaredTools = getDeclaredTools(context)
 	const mapped = assembly.sections.map(section => {
 		if (section === null || typeof section !== 'object' || typeof section.text !== 'string') return section
 		const text = applyBaselineGuidance(section.text)
@@ -167,6 +170,7 @@ export function applyModelSections(assembly, context) {
 	nextSections = setOwnedSection(nextSections, COMMON_SECTION_NAME, COMMON_SECTION_ORDER, COMMON_BOUNDARY)
 	// DSH 的系统提示词是增量提交：模型切走时不能省略旧 section，要用同名空文本撤销
 	nextSections = setOwnedSection(nextSections, GPT_SECTION_NAME, GPT_SECTION_ORDER, gpt ? GPT_BATCH_GUIDANCE : '')
+	nextSections = setOwnedSection(nextSections, NON_GPT_BATCH_SECTION_NAME, NON_GPT_BATCH_SECTION_ORDER, gpt || hasRunCodeGuidanceAnchor(assembly.tools, declaredTools) ? '' : NON_GPT_BATCH_GUIDANCE)
 	if (nextSections === assembly.sections) return assembly
 	return { ...assembly, sections: nextSections }
 }
@@ -177,8 +181,15 @@ export function applyModelTools(assembly, context) {
 	const gpt = isGptModel(readModelId(context))
 	if (!Array.isArray(assembly.tools)) return assembly
 	const mapped = assembly.tools.map(tool => applyToTool(tool, gpt))
-	if (mapped.every((tool, index) => tool === assembly.tools[index])) return assembly
-	return { ...assembly, tools: mapped }
+	let nextAssembly = mapped.every((tool, index) => tool === assembly.tools[index]) ? assembly : { ...assembly, tools: mapped }
+	if (!gpt && Array.isArray(assembly.sections) && assembly.sections.some(section => section?.name === NON_GPT_BATCH_SECTION_NAME)) {
+		const hasRunCode = hasRunCodeGuidanceAnchor(assembly.tools, getDeclaredTools(context))
+		if (hasRunCode) {
+			const nextSections = setOwnedSection(nextAssembly.sections, NON_GPT_BATCH_SECTION_NAME, NON_GPT_BATCH_SECTION_ORDER, '')
+			if (nextSections !== nextAssembly.sections) nextAssembly = { ...nextAssembly, sections: nextSections }
+		}
+	}
+	return nextAssembly
 }
 
 export function applyModelBehavior(assembly, context) {

@@ -5,6 +5,8 @@ import {
 	COMMON_BOUNDARY,
 	GPT_BATCH_GUIDANCE,
 	GPT_CUA_GUIDANCE,
+	NON_GPT_BATCH_GUIDANCE,
+	RUN_CODE_GUIDANCE,
 	applyBaselineGuidance,
 	applyModelBehavior,
 	applyModelSections,
@@ -57,6 +59,8 @@ ok(!patch.includes('time-context'), '不改 shipped 预设；time-context 改由
 // 模型画像与提示词文本
 equal(GPT_BATCH_GUIDANCE, 'When possible, batch independent tool calls to improve efficiency and reduce the number of turns.', '批量引导是一句英文轻量引导')
 equal(GPT_CUA_GUIDANCE, "Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.", 'cua_run_code 的引导限定了桌面用户界面场景')
+equal(NON_GPT_BATCH_GUIDANCE, GPT_BATCH_GUIDANCE, '非 GPT 批量引导与 GPT 同款')
+equal(RUN_CODE_GUIDANCE, 'run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.', 'run_code 引导精简为一句话')
 for (const model of ['gpt-5', 'GPT', 'gpt-6.3-astra', 'openai/gpt-5', 'vendor/openai/GPT-5']) ok(isGptModel(model), `${model} 归入 GPT 画像`)
 for (const model of ['deepseek-v4.1-flash', 'claude-sonnet', 'xdeepseek', undefined]) ok(!isGptModel(model), `${String(model)} 不归入 GPT 画像`)
 ok(!applyBaselineGuidance('').includes(undefined), '空文本原样返回')
@@ -73,17 +77,23 @@ const sectionText = (assembly, name) => assembly.sections.find(section => sectio
 
 const forGpt = applyModelBehavior(BASE, gptContext)
 equal(sectionText(forGpt, 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 画像追加一句批量调用引导')
+equal(sectionText(forGpt, 'model-behavior:non-gpt'), '', 'GPT 画像不收到非 GPT 批量引导')
 equal(sectionText(forGpt, 'model-behavior:common'), COMMON_BOUNDARY, '所有模型共用安全边界')
 ok(forGpt.sections !== BASE.sections, '返回新 sections 不改原数组')
 ok(applyModelBehavior(forGpt, gptContext) === forGpt, '重复组装不重复注入')
 const forDs = applyModelBehavior(BASE, dsContext)
 ok(sectionText(forDs, 'model-behavior:gpt') === '', 'DeepSeek 不收到 GPT 批量引导：同名 section 为空文本')
+equal(sectionText(forDs, 'model-behavior:non-gpt'), NON_GPT_BATCH_GUIDANCE, 'DeepSeek 非 GPT 画像收到 GPT 同款批量调用引导')
 equal(sectionText(forDs, 'model-behavior:common'), COMMON_BOUNDARY, 'DeepSeek 仍收到通用边界')
 const forDsAfterGpt = applyModelBehavior(forGpt, dsContext)
 ok(forDsAfterGpt.sections.some(section => section.name === 'model-behavior:gpt') && sectionText(forDsAfterGpt, 'model-behavior:gpt') === '', '模型从 GPT 切走时用同名空 section 撤销旧引导，不省略')
-ok(!JSON.stringify(forDsAfterGpt).includes(GPT_BATCH_GUIDANCE), '切走后的组装不再包含旧批量引导')
+equal(sectionText(forDsAfterGpt, 'model-behavior:non-gpt'), NON_GPT_BATCH_GUIDANCE, '模型从 GPT 切到非 GPT 时恢复 GPT 同款批量引导')
+ok(sectionText(forDsAfterGpt, 'model-behavior:gpt') === '' && sectionText(forDsAfterGpt, 'model-behavior:non-gpt') === GPT_BATCH_GUIDANCE, '切走 GPT 后只保留非 GPT 的同款批量引导')
+const forGptAfterDs = applyModelBehavior(forDs, gptContext)
+ok(sectionText(forGptAfterDs, 'model-behavior:non-gpt') === '' && sectionText(forGptAfterDs, 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, '模型从非 GPT 切到 GPT 时用同名空 section 撤销非 GPT 批量引导')
 ok(!JSON.stringify(forDs).includes('Token') && !JSON.stringify(forDs).includes('微型工作流'), '没有旧 DeepSeek 专项扩写')
 ok(applyModelBehavior(BASE, { modelSelection: { model: 'claude-sonnet' } }) !== BASE, '未识别模型也保留通用边界，不附加 GPT 引导')
+equal(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'claude-sonnet' } }), 'model-behavior:non-gpt'), NON_GPT_BATCH_GUIDANCE, '未识别模型同样获得非 GPT 批量引导')
 
 // 以本次组装捕获的选择为准，避免共享全局_state
 ok(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'gpt-5' }, agent: { model: { current: () => ({ model: 'deepseek' }) } } }), 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, 'modelSelection 优先于实时模型')
@@ -97,11 +107,31 @@ const waitText = 'Start independent delegations with `subagent` together in one 
 const waitOut = applyBaselineGuidance(waitText)
 ok(waitOut.includes('Once a subagent starts working, stop other work and wait for its result before continuing.') && !waitOut.includes('continue useful work while they run'), '子代理启动后停等保留')
 equal(applyBaselineGuidance(waitOut), waitOut, '子代理等待引导幂等')
-const writeOut = applyBaselineGuidance('Create or fully replace a UTF-8 text file.')
-ok(writeOut.includes('Prefer apply_patch for new files') && writeOut.includes('Do not write files using Python'), 'write 描述继续推荐 apply_patch 并保留写入限制')
-ok(applyBaselineGuidance(writeOut) === writeOut, '文件工具引导幂等')
+const nativeWriteDesc = 'Create or fully replace a UTF-8 text file.'
+const nativeWriteGuidance = 'Read an existing file before overwriting it with write and prefer edit for targeted changes.'
+const nativeEditDesc = 'Edit an existing UTF-8 text file by replacing literal text.'
+const nativeEditGuidance = 'Read a file before editing it unless you just created or edited it in this session.'
+for (const [label, text] of [
+	['write 描述', nativeWriteDesc],
+	['write guidance', nativeWriteGuidance],
+	['edit 描述', nativeEditDesc],
+	['edit guidance', nativeEditGuidance],
+]) equal(applyBaselineGuidance(text), text, label + '不再注入')
 const applyDesc = 'Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.'
-ok(applyBaselineGuidance(applyDesc).includes('Prefer me (apply_patch)'), 'apply_patch 描述继续优先推荐自己')
+const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and even single edits; do not use edit or write. Do not write files using Python, shell scripts, or similar methods. Group related changes in one patch.'
+equal(applyBaselineGuidance(applyDesc), applyOut, 'apply_patch 描述统一要求使用 apply_patch 并保留写入限制')
+ok(applyBaselineGuidance(applyOut) === applyOut, 'apply_patch 引导幂等')
+const fileTools = [
+	{ name: 'write', description: nativeWriteDesc, parameters: { type: 'object', properties: {} } },
+	{ name: 'edit', description: nativeEditDesc, parameters: { type: 'object', properties: {} } },
+	{ name: 'apply_patch', description: applyDesc, parameters: { type: 'object', properties: {} } },
+]
+const fileAssembly = { ...BASE, tools: fileTools }
+for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext]]) {
+	const applied = applyModelBehavior(fileAssembly, context)
+	equal(applied.tools.find(tool => tool.name === 'apply_patch').description, applyOut, label + ' 的 apply_patch 描述统一要求使用 apply_patch')
+	ok(applied.tools.find(tool => tool.name === 'write').description === nativeWriteDesc && applied.tools.find(tool => tool.name === 'edit').description === nativeEditDesc, label + ' 不向 edit、write 工具描述注入文本')
+}
 
 // cua_run_code：只看实际工具名与 GPT 画像，只追加 cua_run_code 的描述
 const CUA_DESC = 'Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images.'
@@ -119,6 +149,13 @@ ok(applyModelBehavior(gptCua, gptContext) === gptCua, 'cua 引导重复组装不
 ok(!applyModelBehavior(WITH_CUA, dsContext).tools[0].description.includes(GPT_CUA_GUIDANCE), '非 GPT 不追加 cua 引导')
 const WITH_RUNCODE = { ...BASE, tools: [{ name: 'run_code', description: CUA_DESC, parameters: {} }] }
 ok(!applyModelBehavior(WITH_RUNCODE, gptContext).tools[0].description.includes(GPT_CUA_GUIDANCE), '只有 cua_run_code 才追加，不改 run_code')
+const RUN_CODE_DESC = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
+const RUN_CODE_ASSEMBLY = { ...BASE, tools: [{ name: 'run_code', description: RUN_CODE_DESC, parameters: { type: 'object', properties: {} } }] }
+const forDsRunCode = applyModelBehavior(RUN_CODE_ASSEMBLY, dsContext)
+equal(forDsRunCode.tools[0].description, RUN_CODE_DESC + '\n\n' + RUN_CODE_GUIDANCE, '非 GPT 的 run_code 描述末尾追加一句话工作流引导')
+equal(sectionText(forDsRunCode, 'model-behavior:non-gpt'), '', '非 GPT 的 run_code 工具不叠加普通批量调用引导')
+ok(applyModelBehavior(forDsRunCode, dsContext) === forDsRunCode, '非 GPT 的 run_code 引导幂等')
+ok(!applyModelBehavior(RUN_CODE_ASSEMBLY, gptContext).tools[0].description.includes(RUN_CODE_GUIDANCE), 'GPT 画像不追加 run_code 工作流引导')
 
 // 宿主：systemPrompt.assemble 瀑布后的原始 tools 覆盖必须由 service 包装处理
 function host(rawTools = []) {
@@ -166,8 +203,16 @@ function host(rawTools = []) {
 			const assembly = { sections: BASE.sections.map(section => ({ ...section })), contexts: [], variables: {} }
 			const waterfall = handlers.get('system-prompt/assemble')
 			const transformed = waterfall === undefined ? assembly : await waterfall(assembly, context, async () => assembly)
+			const renderedAtReturn = transformed.sections.map(section => ({ ...section }))
 			// 0.3 的真实行为：瀑布结果在前，原始 tools 在最后覆盖
-			return { ...transformed, tools: rawTools.map(tool => ({ ...tool })) }
+			return {
+				...transformed,
+				tools: rawTools.map(tool => ({ ...tool })),
+				// 真实实现的 systemUpdates 在瀑布后立刻捕获 renderedSections，之后包装层再改 sections 也改不到它。
+				systemUpdates: () => renderedAtReturn
+					.filter(section => typeof section.text === 'string' && section.text.length > 0)
+					.map(section => ({ message: { role: 'system', content: [{ type: 'text', text: section.text }], source: { kind: 'system-prompt', sections: [{ name: section.name, state: 'active' }] } }, intent: {} })),
+			}
 		},
 	}
 	ctx.inject = (_services, setup) => setup(ctx)
@@ -181,7 +226,22 @@ function host(rawTools = []) {
 	ok(gpt.tools[0].description.endsWith(GPT_CUA_GUIDANCE), '包装 service.assemble 后最终发布的 cua_run_code 描述带引号')
 	ok(gpt.sections.some(section => section.name === 'model-behavior:gpt'), '瀑布返回的 GPT section 也带上')
 	const ds = await ctx.systemPrompt.assemble(dsContext)
-	ok(!JSON.stringify(ds).includes(GPT_CUA_GUIDANCE) && !JSON.stringify(ds).includes(GPT_BATCH_GUIDANCE), '同一宿主不同上下文互不串模型')
+	ok(!JSON.stringify(ds).includes(GPT_CUA_GUIDANCE) && sectionText(ds, 'model-behavior:gpt') === '' && sectionText(ds, 'model-behavior:non-gpt') === GPT_BATCH_GUIDANCE, '同一宿主不同上下文按画像切换且不串 GPT 专属引导')
+}
+
+// 真实瀑布没有 assembly.tools：非 GPT 的 run_code 锚点必须经 context.toolStep.declarations 在渲染前清掉批量 section
+{
+	const runCodeDef = RUN_CODE_ASSEMBLY.tools[0]
+	const { ctx } = host([runCodeDef])
+	applyAgentPreset(ctx)
+	const scope = {}
+	const toolStep = { agent: scope, declarations: [runCodeDef] }
+	const got = await ctx.systemPrompt.assemble({ ...dsContext, scope, toolStep })
+	equal(sectionText(got, 'model-behavior:non-gpt'), '', '非 GPT 的最终工具带 run_code 锚点时清空普通批量 section')
+	ok(got.tools[0].description.endsWith(RUN_CODE_GUIDANCE), '非 GPT 的 run_code 描述仍追加一句话工作流引导')
+	ok(!JSON.stringify(got.systemUpdates(false)).includes(GPT_BATCH_GUIDANCE), '非 GPT 的 systemUpdates 持久化内容不含普通批量引导')
+	ok(JSON.stringify(got.systemUpdates(false)).includes('model-behavior:common'), '非 GPT 的 systemUpdates 仍包含通用安全边界')
+	equal(sectionText(applyModelSections({ ...BASE }, { ...dsContext, scope: {}, toolStep }), 'model-behavior:non-gpt'), GPT_BATCH_GUIDANCE, '其他作用域的 toolStep 声明不算 run_code 锚点')
 }
 
 // 运行时上下文屏蔽：删除旧提示词层后不能漏掉 PTC 重置提醒与 time-context 时间快照
