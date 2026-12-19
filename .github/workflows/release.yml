@@ -62,7 +62,7 @@ jobs:
 
           for f in plugins/*.mjs; do node --check "$f"; echo "语法 OK：$f"; done
 
-      - name: 离线自测：包结构、模型画像提示词与 GPT 自动切换
+      - name: 离线自测：包结构、工具限制、模型画像与预设选择
         run: node plugins/self-test.mjs
 
       - name: Take this version's notes out of CHANGELOG.md

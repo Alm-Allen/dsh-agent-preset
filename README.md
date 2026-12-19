@@ -1,14 +1,15 @@
 # 智能体预设（dsh-agent-preset）
 
-这个 DSH 插件按模型调整行为提示词和会话预设，并为所有代理禁用 `edit` 和 `write`，原生文件写入只保留 `apply_patch`。它不翻译提示词，也不新增或覆盖 Agent 预设。
+这个 DSH 插件按模型调整行为提示词，保留主会话预设，并为所有代理禁用 `edit`、`write` 和 `subagent_fork`。原生文件写入只保留 `apply_patch`。它不翻译提示词，也不新增或覆盖 Agent 预设。
 
 ## 做什么
 
-- **GPT 画像**：在系统提示词末尾追加一句 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.` 的批量调用引导；当最终工具列表里有 `cua_run_code` 时，只在它的 description 末尾追加 `Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.`
+- **全局协作要求**适用于所有模型和预设，包括子代理及顾问。仅在用户明确要求时使用子代理，主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
+- **GPT 画像**在 PTC 模式下提供批量调用和 `run_code` 工作流引导，普通模式保留通用批量调用引导。`cua_run_code` 的描述单独追加界面操作引导。
 - **非 GPT 画像**：普通工具上下文在 `model-behavior:non-gpt` section 写与 GPT 画像相同的批量调用引导；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时，在 description 末尾追加一句精简的 `run_code` 工作流引导（`run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.`），并清空该 section 避免和普通批量引导重复。
-- **全局文件工具限制**：所有模型、预设和代理（含 PTC、子代理及顾问）都禁用 `edit`、`write`。原生文件写入只保留 `apply_patch`，不改变 `read`、`read_image` 等其他工具的可用性，也不给只读预设新增工具。
+- **全局工具限制**覆盖所有模型、预设和代理（含 PTC、子代理及顾问）。禁用 `edit`、`write` 和 `subagent_fork`，保留原预设提供的 `apply_patch`、`read`、`read_image` 和普通 `subagent`，不给只读预设新增工具。
 - **通用基线**：保留安全边界、禁止用 Python / shell 写文件和子代理启动后停等约定。
-- **按模型自动选择预设**：新会话发送首条消息时，主代理模型 ID 以 `gpt` 开头（忽略大小写）会切到标准模式（standard），其他模型保留手动选择的模式或默认模式；首轮开始后再换模型不会自动切换。真实子代理的模型 ID 任意位置包含 `deepseek`（不区分大小写，优先级最高）时切到 PTC 模式（ptc）；模型 ID 以 `gpt` 开头或最后一段以 `gpt` 开头时切 standard；其他模型继承父代理。`subagent_fork` 始终继承父代理；`dsh-tools-advisor` 精确豁免。
+- **主会话保留手动选择或默认的预设**，发送首条消息和切换模型都不会触发插件改选预设。能独立选择预设的子代理在首轮按模型 ID 匹配，忽略大小写。任意位置包含 `deepseek` 时优先选 PTC，整个 ID 或最后一段以 `gpt` 开头时选标准模式，其他模型继承父代理。`dsh-tools-advisor` 豁免自动选择预设。
 - **保留运行时上下文屏蔽**：bundle 层继续禁用 `dsh-harness-dev-context`（不注入检出目录和 Web GUI 的 section 与两条运行时上下文）；宿主 `agent/pre-step` 过滤 PTC 环境重置提醒和 `time-context` 时间快照，其他 `ptc-mode` 上下文（spill、图片等）保留，同一过滤也覆盖 `dsh-tools-advisor`，不影响其自动预设选择、模型画像与 Timeline 进度提醒的豁免。
 - **Timeline 独立进度提醒**：`timeline:maintenance` 的上下文预投影清空正文，等 `refreshContext` 时再作为一条独立的 `timeline-maintenance` user notice 放进本步消息；已提交且未被替换的提醒不重复发送，`timeline_tasks` 成功后重新计。
 
@@ -18,19 +19,33 @@
 
 所有注入文本都是英文，内容和顺序保持常量，不写工作目录、时间、时区或提示词变量，避免破坏系统提示词前缀缓存。
 
+### 全局协作要求
+
+> Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.
+
+常规预设使用独立的 `model-behavior:collaboration` 段。聊天、极简和顾问等使用完整系统提示的预设在原文末尾追加同一段英文。此要求不改变工具权限。
+
 ### 通用基线
 
 - 在第一段 `model-behavior:common` section 写入安全边界：可逆且属于当前请求的工作直接做；不可逆或超出请求范围的操作先问用户。
-- 在代理创建和插件加载时通过 `agent.ctx.tools.restrict` 移除继承的 `edit`、`write`，原生列表和 PTC 程序绑定同步生效。代理本地重新注册的同名工具由 `tools.guard` 拒绝执行，并在最终声明和 PTC SDK 提示中隐藏。卸载插件时释放限制。
-- 清空两项工具的指导，清理补丁和终端说明中的旧引用。文件创建、修改、删除、移动统一使用 `apply_patch`，包括整体替换和单处修改。限制针对工具名称，不是对脚本和终端的文件系统沙箱。
+- 在代理创建和插件加载时通过 `agent.ctx.tools.restrict` 移除继承的 `edit`、`write` 和 `subagent_fork`，原生列表和 PTC 程序绑定同步生效。代理本地重新注册的同名工具由 `tools.guard` 拒绝执行，并在最终声明和 PTC SDK 提示中隐藏。卸载插件时释放限制。
+- 清空禁用工具的指导，清理补丁、终端和共享委派说明中的旧引用。文件创建、修改、删除、移动统一使用 `apply_patch`，包括整体替换和单处修改。限制只针对工具名称，不改变脚本和终端的文件系统权限。
 - 将原生子代理委派句里的「and continue useful work while they run.」替换为「Once a subagent starts working, stop other work and wait for its result before continuing.」。
 
 ### GPT 画像
 
 只在模型 ID 最后一段以 `gpt` 开头（忽略大小写，例如 `gpt-6.3-astra`、`openai/gpt-5`）时生效：
 
-- `model-behavior:gpt` section：`When possible, batch independent tool calls to improve efficiency and reduce the number of turns.`
-- 若最终工具列表中存在 `cua_run_code`，在它原 description 后追加：`Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.` 不按预设名推断工具是否存在，也不改 `run_code` 或原生 `cua`。
+- 普通模式的 `model-behavior:gpt` 保留 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.`
+- 本步声明了 `run_code` 时，`model-behavior:gpt` 改用以下 PTC 批量引导。
+
+> Within one `run_code` call, batch independent read-only tool calls with `Promise.all` and use `await` to sequence dependent steps.
+
+`run_code` 的工具描述同时追加以下工作流引导。
+
+> Use `run_code` to complete a workflow in one call when the next steps can be determined in code. Pass intermediate results directly between tools. For example, search for matches, read the surrounding lines, and `inspect` only the excerpts needed for the next decision.
+
+`cua_run_code` 单独追加 `Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.` 仅提供该工具时不会触发 PTC 引导。
 
 ### 非 GPT 画像
 
@@ -61,14 +76,16 @@
 dsh plugin --profile web add @alm-allen/dsh-agent-preset
 ```
 
-安装后重启 DSH。没有配置卡：插件启用即生效。
+安装后重启 DSH，插件启用即生效。升级前已自动切到标准模式的 GPT 会话会保留当前预设。要继续使用 PTC，请手动切回或新建 PTC 会话。
 
 本地测试可直接 Link 仓库根目录，无需编译。分别新建以下会话并发送一条消息，检查本次请求，不要用旧会话历史判断是否生效：
 
 | 模式 | 在会话日志中检查 | 预期结果 |
 | --- | --- | --- |
-| 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`，无 `edit`、`write` |
-| PTC（用非 GPT 模型，避免自动切到标准模式） | 请求头只列出 `run_code`；查看 `system/message` 中 `tools:sdk` 的 `ToolArgsMap` 和 `ToolOutputMap` | 两张表均有 `apply_patch`，无 `edit`、`write` |
+| 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`、`subagent`，无 `edit`、`write`、`subagent_fork` |
+| PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的 `ToolArgsMap` 和 `ToolOutputMap` | 两张表均有 `apply_patch`、`subagent`，无 `edit`、`write`、`subagent_fork` |
+| PTC（GPT） | 首条消息后的预设、`model-behavior:gpt` 和 `request/header` 的 `run_code` 描述 | 保持 PTC，系统段包含一次 PTC 批量引导，工具描述包含一次 GPT 工作流引导 |
+| 标准、PTC、聊天、极简 | `system/message` 中的协作要求 | 标准和 PTC 有独立的 `model-behavior:collaboration` 段，聊天和极简在完整系统提示末尾追加同一段文字，均只出现一次 |
 
 检查的是完整工具名。`schedule_edit`、`workspace-write` 或其他工具的 `action: "edit"` 参数不代表文件工具仍然存在。插件不改写已提交的会话历史。
 
@@ -89,7 +106,7 @@ node --check plugins/model-behavior.mjs
 node --check plugins/context-hygiene.mjs
 ```
 
-仓库内的 `tests/file-tools.cjs` 使用 `DSH_INSTALL_DIR` 指向的安装包，在独立 Cordis 实例中验证原生声明、PTC 绑定、同名工具拦截和卸载恢复，不加载用户 profile。Desktop 需用 `DSH_NODE_EXECUTABLE` 并设置 `ELECTRON_RUN_AS_NODE=1` 才能读取安装包内的模块。
+仓库内的 `tests/file-tools.cjs` 使用 `DSH_INSTALL_DIR` 指向的安装包，在独立 Cordis 实例中验证原生声明、PTC 绑定、同名工具拦截和卸载恢复。测试把组装结果写入内存会话，检查请求头、SDK 两张类型表、全局协作提示和 GPT 的 PTC 引导。测试不加载用户 profile，不请求模型，也不启动子代理。Desktop 需用 `DSH_NODE_EXECUTABLE` 并设置 `ELECTRON_RUN_AS_NODE=1` 才能读取安装包内的模块。
 
 包结构：
 
@@ -98,7 +115,7 @@ dsh-agent-preset/
 ├── package.json              插件清单、bundle patch
 ├── cordis.patch.yml          只插入 agent-preset 宿主插件
 ├── plugins/
-│   ├── agent-preset.mjs      主入口：限制文件工具、自动选择预设、安装模型画像
+│   ├── agent-preset.mjs      主入口：全局工具限制、子代理自动选择预设、安装模型画像
 │   ├── model-behavior.mjs    模型画像、文本注入与 systemPrompt.assemble 包装
 │   ├── context-hygiene.mjs   上下文过滤与 Timeline 独立进度提醒
 │   └── self-test.mjs         离线自测

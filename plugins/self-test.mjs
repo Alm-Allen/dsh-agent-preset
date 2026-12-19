@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import { apply as applyAgentPreset, getAutoPreset } from './agent-preset.mjs'
+import { apply as applyAgentPreset, getAutoPreset, isGptAutoStandard } from './agent-preset.mjs'
 import {
 	COMMON_BOUNDARY,
 	GPT_BATCH_GUIDANCE,
 	GPT_CUA_GUIDANCE,
+	GPT_PTC_BATCH_GUIDANCE,
+	GPT_RUN_CODE_GUIDANCE,
 	NON_GPT_BATCH_GUIDANCE,
 	RUN_CODE_GUIDANCE,
 	applyBaselineGuidance,
@@ -75,8 +77,9 @@ const gptContext = { modelSelection: { provider: 'p', model: 'gpt-6.3-astra' } }
 const dsContext = { modelSelection: { provider: 'p', model: 'deepseek-v4.1-flash' } }
 const sectionText = (assembly, name) => assembly.sections.find(section => section?.name === name)?.text
 
+const collaborationGuidance = 'Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
 const forGpt = applyModelBehavior(BASE, gptContext)
-equal(sectionText(forGpt, 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 画像追加一句批量调用引导')
+equal(sectionText(forGpt, 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 普通模式保留原批量调用引导')
 equal(sectionText(forGpt, 'model-behavior:non-gpt'), '', 'GPT 画像不收到非 GPT 批量引导')
 equal(sectionText(forGpt, 'model-behavior:common'), COMMON_BOUNDARY, '所有模型共用安全边界')
 ok(forGpt.sections !== BASE.sections, '返回新 sections 不改原数组')
@@ -90,7 +93,8 @@ ok(forDsAfterGpt.sections.some(section => section.name === 'model-behavior:gpt')
 equal(sectionText(forDsAfterGpt, 'model-behavior:non-gpt'), NON_GPT_BATCH_GUIDANCE, '模型从 GPT 切到非 GPT 时恢复 GPT 同款批量引导')
 ok(sectionText(forDsAfterGpt, 'model-behavior:gpt') === '' && sectionText(forDsAfterGpt, 'model-behavior:non-gpt') === GPT_BATCH_GUIDANCE, '切走 GPT 后只保留非 GPT 的同款批量引导')
 const forGptAfterDs = applyModelBehavior(forDs, gptContext)
-ok(sectionText(forGptAfterDs, 'model-behavior:non-gpt') === '' && sectionText(forGptAfterDs, 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, '模型从非 GPT 切到 GPT 时用同名空 section 撤销非 GPT 批量引导')
+ok(sectionText(forGptAfterDs, 'model-behavior:non-gpt') === '' && sectionText(forGptAfterDs, 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, '切回 GPT 时撤销非 GPT 批量引导')
+for (const result of [forDsAfterGpt, forGptAfterDs]) equal(JSON.stringify(result).split(collaborationGuidance).length - 1, 1, '切换模型后协作要求仍只出现一次')
 ok(!JSON.stringify(forDs).includes('Token') && !JSON.stringify(forDs).includes('微型工作流'), '没有旧 DeepSeek 专项扩写')
 ok(applyModelBehavior(BASE, { modelSelection: { model: 'claude-sonnet' } }) !== BASE, '未识别模型也保留通用边界，不附加 GPT 引导')
 equal(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'claude-sonnet' } }), 'model-behavior:non-gpt'), NON_GPT_BATCH_GUIDANCE, '未识别模型同样获得非 GPT 批量引导')
@@ -100,7 +104,12 @@ ok(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'gpt-5' }, ag
 ok(sectionText(applyModelBehavior(BASE, { modelSelection: { model: 'deepseek' }, agent: { model: { current: () => ({ model: 'gpt-5' }) } } }), 'model-behavior:gpt') === '', '旧 modelSelection 不会被实时模型覆盖')
 ok(sectionText(applyModelBehavior(BASE, { agent: { model: { current: () => ({ model: 'gpt-5' }) } } }), 'model-behavior:gpt') === GPT_BATCH_GUIDANCE, '没有 modelSelection 时回退实时模型')
 const advisorAgent = { session: { header: { agentPreset: 'dsh-tools-advisor' } } }
-ok(applyModelBehavior(BASE, { ...gptContext, agent: advisorAgent }) === BASE, '顾问专用预设豁免模型画像')
+const advisorPrompt = applyModelBehavior(BASE, { ...gptContext, agent: advisorAgent })
+equal(advisorPrompt.sections.map(section => section.name), ['harness:identity', 'model-behavior:collaboration'], '顾问只增加全局协作要求，仍豁免模型画像')
+const completePrompt = { ...BASE, sections: [{ name: 'deployment:persona-prefix', complete: true, text: 'Custom persona' }] }
+const withGuidance = applyModelBehavior(completePrompt, dsContext)
+equal(withGuidance.sections, [{ ...completePrompt.sections[0], text: `Custom persona\n\n${collaborationGuidance}` }], '完整提示保留身份原文，只追加协作要求')
+ok(applyModelBehavior(withGuidance, gptContext) === withGuidance, '完整提示切换模型不重复追加')
 
 // 通用行为约定：子代理等待与 apply_patch，按原句做最小增补
 const waitText = 'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8.'
@@ -115,37 +124,48 @@ const applyDesc = 'Create, update, delete, or move UTF-8 text files with one pat
 const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and single changes. Do not use Python, shell scripts, or similar methods for these file operations. Group related changes in one patch.'
 equal(applyBaselineGuidance(applyDesc), applyOut, 'apply_patch 描述统一要求使用 apply_patch 并保留写入限制')
 ok(applyBaselineGuidance(applyOut) === applyOut, 'apply_patch 引导幂等')
-const fileTools = [
+const blockedNames = ['edit', 'write', 'subagent_fork']
+const allowedNames = ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit', 'subagent', 'subagent_fork_extra']
+const testTools = [
 	{ name: 'write', description: nativeWriteDesc, parameters: { type: 'object', properties: {} } },
 	{ name: 'edit', description: nativeEditDesc, parameters: { type: 'object', properties: {} } },
+	{ name: 'subagent_fork' },
 	{ name: 'apply_patch', description: applyDesc, parameters: { type: 'object', properties: {} } },
 	...BASE.tools, { name: 'read_image' }, { name: 'todo_write' }, { name: 'schedule_edit' },
+	{ name: 'subagent' }, { name: 'subagent_fork_extra' },
 ]
-const fileAssembly = { ...BASE, tools: fileTools, sections: [
+const testAssembly = { ...BASE, tools: testTools, sections: [
 	{ name: 'tool:write', text: nativeWriteGuidance },
 	{ name: 'tool:edit', text: nativeEditGuidance },
+	{ name: 'tool:subagent_fork', text: 'Fork guidance' },
+	{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork` or `subagent`') },
+	{ name: 'tools:sdk', text: '  /** Fork */\n  subagent_fork: {\n    prompt: string\n  }\n  subagent_fork_extra: string\n  subagent_fork: unknown\n  subagent: unknown\n' },
 	{ name: 'tool:apply_patch', text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough context.' },
 	{ name: 'tool:pty', text: 'Use a terminal; prefer shell/read/write/edit for bounded one-shot operations.' },
 ] }
-for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext], ['顾问', { agent: advisorAgent }], ['未知模型', {}]]) {
-	const applied = applyModelBehavior(fileAssembly, context)
+for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext], ['子代理', { agent: { session: { header: { origin: 'subagent' } } } }], ['顾问', { agent: advisorAgent }], ['未知模型', {}]]) {
+	const applied = applyModelBehavior(testAssembly, context)
+	equal(sectionText(applied, 'model-behavior:collaboration'), collaborationGuidance, label + ' 逐字注入全局协作要求')
 	equal(applied.tools.find(tool => tool.name === 'apply_patch').description, applyOut, label + ' 的 apply_patch 描述统一要求使用 apply_patch')
-	equal(applied.tools.map(tool => tool.name), ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit'], label + ' 只移除精确同名的 edit 和 write')
-	equal(sectionText(applied, 'tool:write'), '', label + ' 撤销 write 指导')
-	equal(sectionText(applied, 'tool:edit'), '', label + ' 撤销 edit 指导')
+	equal(applied.tools.map(tool => tool.name), allowedNames, label + ' 只移除精确同名的 edit、write 和 subagent_fork')
+	for (const name of blockedNames) equal(sectionText(applied, 'tool:' + name), '', `${label} 撤销 ${name} 指导`)
+	equal(sectionText(applied, 'tool:subagent'), context.agent === advisorAgent ? waitText : waitOut, label + ' 保留普通子代理指导')
+	equal(sectionText(applied, 'tools:sdk'), '  subagent_fork_extra: string\n  subagent: unknown\n', label + ' 只删除 SDK 中的同名工具及其说明')
 	equal(sectionText(applied, 'tool:apply_patch'), 'Use apply_patch for file changes. Give every hunk enough context.', label + ' 补丁指导不提 edit')
 	equal(sectionText(applied, 'tool:pty'), 'Use a terminal; prefer shell/read/apply_patch for bounded one-shot operations.', label + ' 终端指导不提旧工具')
-	ok(applyModelBehavior(applied, context) === applied, label + ' 重复限制文件工具不改变结果')
+	ok(applyModelBehavior(applied, context) === applied, label + ' 重复限制工具不改变结果')
 }
-ok(fileTools.length === 7 && fileAssembly.sections[0].text === nativeWriteGuidance, '不修改共享定义和原始提示')
+ok(testTools.length === blockedNames.length + allowedNames.length && testAssembly.sections[0].text === nativeWriteGuidance, '不修改共享定义和原始提示')
 ok(applyModelTools({ tools: [{ name: 'write' }] }, gptContext).tools.length === 0, '列表只含禁用工具时也会清空')
+const forkOnly = { sections: [{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork`') }] }
+equal(sectionText(applyModelSections(forkOnly, gptContext), 'tool:subagent'), '', '只有禁用的委派工具时清空共享指导')
 
 // cua_run_code：只看实际工具名与 GPT 画像，只追加 cua_run_code 的描述
 const CUA_DESC = 'Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images.'
 const WITH_CUA = { ...BASE, tools: [{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object', properties: {} } }] }
 const gptCua = applyModelBehavior(WITH_CUA, gptContext)
 const advisorWithCua = applyModelBehavior(WITH_CUA, { ...gptContext, agent: advisorAgent })
-ok(advisorWithCua === WITH_CUA && !advisorWithCua.tools[0].description.includes(GPT_CUA_GUIDANCE), '顾问专用预设的 cua_run_code 工具描述也不被模型画像改写')
+ok(advisorWithCua.tools === WITH_CUA.tools && !advisorWithCua.tools[0].description.includes(GPT_CUA_GUIDANCE), '顾问专用预设的 cua_run_code 工具描述也不被模型画像改写')
 ok(!applyModelTools(WITH_CUA, gptContext).sections.some(section => section.name.startsWith('model-behavior:')), 'tools 包装路径只改 tools，不碰 sections')
 ok(applyModelSections(WITH_CUA, gptContext).tools[0].description === CUA_DESC, 'sections 瀑布路径只改 sections，不碰最终 tools')
 const cuaDesc = gptCua.tools.find(tool => tool.name === 'cua_run_code').description
@@ -155,14 +175,23 @@ equal(WITH_CUA.tools[0].description, CUA_DESC, '不改原工具对象')
 ok(applyModelBehavior(gptCua, gptContext) === gptCua, 'cua 引导重复组装不重复追加')
 ok(!applyModelBehavior(WITH_CUA, dsContext).tools[0].description.includes(GPT_CUA_GUIDANCE), '非 GPT 不追加 cua 引导')
 const WITH_RUNCODE = { ...BASE, tools: [{ name: 'run_code', description: CUA_DESC, parameters: {} }] }
-ok(!applyModelBehavior(WITH_RUNCODE, gptContext).tools[0].description.includes(GPT_CUA_GUIDANCE), '只有 cua_run_code 才追加，不改 run_code')
+const customRunCode = applyModelBehavior(WITH_RUNCODE, gptContext)
+equal(customRunCode.tools[0].description, CUA_DESC + '\n\n' + GPT_RUN_CODE_GUIDANCE, 'GPT 按 run_code 工具名追加工作流引导，不追加界面操作引导')
+equal(applyModelBehavior(customRunCode, dsContext).tools, WITH_RUNCODE.tools, '切回非 GPT 后无原生描述锚点的工具恢复原文')
 const RUN_CODE_DESC = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
 const RUN_CODE_ASSEMBLY = { ...BASE, tools: [{ name: 'run_code', description: RUN_CODE_DESC, parameters: { type: 'object', properties: {} } }] }
 const forDsRunCode = applyModelBehavior(RUN_CODE_ASSEMBLY, dsContext)
 equal(forDsRunCode.tools[0].description, RUN_CODE_DESC + '\n\n' + RUN_CODE_GUIDANCE, '非 GPT 的 run_code 描述末尾追加一句话工作流引导')
 equal(sectionText(forDsRunCode, 'model-behavior:non-gpt'), '', '非 GPT 的 run_code 工具不叠加普通批量调用引导')
 ok(applyModelBehavior(forDsRunCode, dsContext) === forDsRunCode, '非 GPT 的 run_code 引导幂等')
-ok(!applyModelBehavior(RUN_CODE_ASSEMBLY, gptContext).tools[0].description.includes(RUN_CODE_GUIDANCE), 'GPT 画像不追加 run_code 工作流引导')
+const forGptRunCode = applyModelBehavior(RUN_CODE_ASSEMBLY, gptContext)
+equal(sectionText(forGptRunCode, 'model-behavior:gpt'), GPT_PTC_BATCH_GUIDANCE, 'GPT PTC 使用专属批量引导')
+equal(sectionText(forGptRunCode, 'model-behavior:non-gpt'), '', 'GPT PTC 不混入非 GPT 引导')
+equal(forGptRunCode.tools[0].description, RUN_CODE_DESC + '\n\n' + GPT_RUN_CODE_GUIDANCE, 'GPT 的 run_code 描述仅追加专属工作流引导')
+ok(applyModelBehavior(forGptRunCode, gptContext) === forGptRunCode, 'GPT PTC 重复组装保持幂等')
+equal(applyModelBehavior(forGptRunCode, dsContext), forDsRunCode, 'PTC 切换到 DeepSeek 时移除 GPT 两处引导')
+equal(applyModelBehavior(forDsRunCode, gptContext), forGptRunCode, 'PTC 切回 GPT 时恢复两处专属引导')
+equal(applyModelBehavior({ ...forGptRunCode, tools: WITH_CUA.tools }, gptContext), gptCua, '仅有 cua_run_code 时恢复 GPT 普通模式提示')
 
 // 宿主：systemPrompt.assemble 瀑布后的原始 tools 覆盖必须由 service 包装处理
 function host(rawTools = []) {
@@ -228,11 +257,11 @@ function host(rawTools = []) {
 }
 
 {
-	const { ctx, handlers, effects } = host(fileTools)
+	const { ctx, handlers, effects } = host(testTools)
 	const active = new Set()
 	function mockAgent(preset) {
 		function restrict({ deny }) {
-			equal(deny, ['edit', 'write'], preset + ' 在工具解析前禁用两个文件工具')
+			equal(deny, blockedNames, preset + ' 在工具解析前禁用 edit、write 和 subagent_fork')
 			assert.ok(!active.has(agent))
 			active.add(agent)
 			return () => assert.ok(active.delete(agent))
@@ -244,7 +273,7 @@ function host(rawTools = []) {
 	ctx.agents.list = () => [existing]
 	applyAgentPreset(ctx)
 	ok(active.has(existing), '插件加载时覆盖已有代理')
-	for (const preset of ['ptc', 'cordis', 'dsh-tools-advisor', 'custom']) {
+	for (const preset of ['ptc', 'cordis', 'chat', 'minimal', 'dsh-tools-advisor', 'custom']) {
 		const agent = mockAgent(preset)
 		handlers.get('agent/created')({ agent })
 		handlers.get('agent/created')({ agent })
@@ -252,9 +281,9 @@ function host(rawTools = []) {
 		handlers.get('agent/disposed')({ agent })
 		ok(!active.has(agent), preset + ' 销毁时释放限制')
 	}
-	for (const { name } of fileTools) equal(!!handlers.get('guard')({ name }), ['edit', 'write'].includes(name), '同名本地注册调用守卫：' + name)
+	for (const { name } of testTools) equal(!!handlers.get('guard')({ name }), blockedNames.includes(name), '同名本地注册调用守卫：' + name)
 	const assembled = await ctx.systemPrompt.assemble({ agent: advisorAgent })
-	equal(assembled.tools.map(tool => tool.name), ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit'], '顾问最终工具声明同样过滤')
+	equal(assembled.tools.map(tool => tool.name), allowedNames, '顾问最终工具声明同样过滤')
 	for (const dispose of effects) dispose()
 	equal(active.size, 0, '卸载插件时释放所有存活代理的限制')
 }
@@ -264,22 +293,30 @@ function host(rawTools = []) {
 	applyAgentPreset(ctx)
 	const gpt = await ctx.systemPrompt.assemble({ modelSelection: { model: 'gpt-6.3-astra' } })
 	ok(gpt.tools[0].description.endsWith(GPT_CUA_GUIDANCE), '包装 service.assemble 后最终发布的 cua_run_code 描述带引号')
-	ok(gpt.sections.some(section => section.name === 'model-behavior:gpt'), '瀑布返回的 GPT section 也带上')
+	equal(JSON.stringify(gpt.systemUpdates(false)).split(collaborationGuidance).length - 1, 1, 'GPT 系统消息包含且仅包含一次协作要求')
 	const ds = await ctx.systemPrompt.assemble(dsContext)
+	equal(JSON.stringify(ds.systemUpdates(false)).split(collaborationGuidance).length - 1, 1, '非 GPT 普通模式的系统消息包含一次协作要求')
 	ok(!JSON.stringify(ds).includes(GPT_CUA_GUIDANCE) && sectionText(ds, 'model-behavior:gpt') === '' && sectionText(ds, 'model-behavior:non-gpt') === GPT_BATCH_GUIDANCE, '同一宿主不同上下文按画像切换且不串 GPT 专属引导')
 }
 
-// 真实瀑布没有 assembly.tools：非 GPT 的 run_code 锚点必须经 context.toolStep.declarations 在渲染前清掉批量 section
+// 真实瀑布没有 assembly.tools，渲染前从当前作用域的 toolStep 获取工具声明
 {
 	const runCodeDef = RUN_CODE_ASSEMBLY.tools[0]
 	const { ctx } = host([runCodeDef])
 	applyAgentPreset(ctx)
 	const scope = {}
 	const toolStep = { agent: scope, declarations: [runCodeDef] }
+	const gpt = await ctx.systemPrompt.assemble({ ...gptContext, scope, toolStep })
+	const gptUpdates = JSON.stringify(gpt.systemUpdates(false))
+	equal(gptUpdates.split(GPT_PTC_BATCH_GUIDANCE).length - 1, 1, 'GPT PTC 批量引导只提交一次')
+	ok(!gptUpdates.includes(GPT_BATCH_GUIDANCE) && !gptUpdates.includes(GPT_RUN_CODE_GUIDANCE), 'GPT PTC 系统段不叠加普通批量引导和工具工作流提示')
+	equal(gpt.tools[0].description, RUN_CODE_DESC + '\n\n' + GPT_RUN_CODE_GUIDANCE, '真实瀑布后 GPT 工具保留工作流提示')
+	equal(sectionText(applyModelSections(BASE, { ...gptContext, scope: {}, toolStep }), 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 不使用其他作用域的 run_code 声明')
 	const got = await ctx.systemPrompt.assemble({ ...dsContext, scope, toolStep })
 	equal(sectionText(got, 'model-behavior:non-gpt'), '', '非 GPT 的最终工具带 run_code 锚点时清空普通批量 section')
 	ok(got.tools[0].description.endsWith(RUN_CODE_GUIDANCE), '非 GPT 的 run_code 描述仍追加一句话工作流引导')
 	ok(!JSON.stringify(got.systemUpdates(false)).includes(GPT_BATCH_GUIDANCE), '非 GPT 的 systemUpdates 持久化内容不含普通批量引导')
+	equal(JSON.stringify(got.systemUpdates(false)).split(collaborationGuidance).length - 1, 1, '非 GPT 的 run_code 模式系统消息包含一次协作要求')
 	ok(JSON.stringify(got.systemUpdates(false)).includes('model-behavior:common'), '非 GPT 的 systemUpdates 仍包含通用安全边界')
 	equal(sectionText(applyModelSections({ ...BASE }, { ...dsContext, scope: {}, toolStep }), 'model-behavior:non-gpt'), GPT_BATCH_GUIDANCE, '其他作用域的 toolStep 声明不算 run_code 锚点')
 }
@@ -400,25 +437,26 @@ function host(rawTools = []) {
 	ok(Object.isFrozen(escaped) && Object.isFrozen(escaped.source) && Object.isFrozen(escaped.content[0]), 'Timeline notice 结构与旧版一致并冻结')
 }
 
-// 首轮自动选择：主代理只认 GPT→standard，子代理认 DeepSeek→ptc 和 GPT→standard
+// 主会话始终保留原预设，仅子代理参与首轮自动选择
 {
 	const { ctx, handlers } = host([])
 	applyAgentPreset(ctx)
 	const inserted = handlers.get('agent/inbox/inserted')
 	const message = { source: { kind: 'user' } }
-	for (const [model, preset, expected] of [
-		['GPT', 'ptc', 'standard'], ['gpt-5', 'cordis', 'standard'], ['GpT4', 'minimal', 'standard'],
-		['gpt-5', 'standard', 'standard'], ['openai/gpt-5', 'ptc', 'ptc'],
-		['deepseek-v4.1-flash', 'standard', 'standard'], ['claude-sonnet', 'cordis', 'cordis'], [undefined, 'chat', 'chat'],
+	for (const [model, preset] of [
+		['GPT', 'ptc'], ['gpt-5', 'cordis'], ['GpT4', 'minimal'], ['gpt-5', 'chat'],
+		['gpt-5', 'standard'], ['openai/gpt-5', 'ptc'], ['gpt-6.3-astra', 'ptc'],
+		['deepseek-v4.1-flash', 'standard'], ['claude-sonnet', 'cordis'], [undefined, 'chat'],
 	]) {
-		const maintenanceList = []
+		let attempts = 0
 		const agent = { ctx: { preset }, session: { header: {}, lastTurn: 0 }, model: { current: () => model && { provider: 'p', model } },
-			runMaintenance(task) { const pending = task(); maintenanceList.push(pending); return pending } }
-		inserted({ agent, message }); inserted({ agent, message })
-		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 主代理首轮只在 GPT 时尝试切标准`)
-		await Promise.all(maintenanceList)
-		equal(agent.ctx.preset, expected, `${model} 主代理首轮后预设为 ${expected}`)
+			runMaintenance(task) { attempts++; return task() } }
+		await inserted({ agent, message })
+		equal(attempts, 0, `${model} 主会话首轮不触发预设切换`)
+		equal(agent.ctx.preset, preset, `${model} 主会话保留 ${preset}`)
 	}
+	equal(isGptAutoStandard('gpt-5', false), false, 'GPT 主会话不命中自动标准模式规则')
+	equal(getAutoPreset('gpt-5', false), undefined, 'GPT 主会话不自动选择预设')
 	equal(getAutoPreset('deepseek-v4.1-flash', true), 'ptc', 'DeepSeek 子代理自动选择 PTC')
 	equal(getAutoPreset('vendor/DeepSeek-R1', true), 'ptc', '模型 ID 任意位置含 DeepSeek 都选 PTC')
 	equal(getAutoPreset('gpt-deepseek-cross', true), 'ptc', '同时命中 DeepSeek 与 GPT 时优先选 PTC')

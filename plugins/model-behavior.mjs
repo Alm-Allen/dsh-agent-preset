@@ -6,11 +6,19 @@
  */
 
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
-export const BLOCKED_FILE_TOOLS = Object.freeze(['edit', 'write'])
+export const BLOCKED_TOOLS = Object.freeze(['edit', 'write', 'subagent_fork'])
+export { BLOCKED_TOOLS as BLOCKED_FILE_TOOLS }
+const BLOCKED_SDK_MEMBER = new RegExp(String.raw`^(?:  \/\*\* .* \*\/\n)?  (?:${BLOCKED_TOOLS.join('|')}): .*\n(?:    .*\n|  \}.*\n)*`, 'gm')
 
 export const COMMON_BOUNDARY = 'Do reversible work that is part of the current request (reading files, editing code, running tests, cleaning up temporary files you created in this session) directly; for irreversible or out-of-scope operations (deleting or overwriting user data, rewriting git history, modifying global configuration or credentials, installing dependencies, operating on content outside the workspace, etc.), ask the user first.'
 
 export const GPT_BATCH_GUIDANCE = 'When possible, batch independent tool calls to improve efficiency and reduce the number of turns.'
+
+export const GPT_PTC_BATCH_GUIDANCE = 'Within one `run_code` call, batch independent read-only tool calls with `Promise.all` and use `await` to sequence dependent steps.'
+
+export const GPT_RUN_CODE_GUIDANCE = 'Use `run_code` to complete a workflow in one call when the next steps can be determined in code. Pass intermediate results directly between tools. For example, search for matches, read the surrounding lines, and `inspect` only the excerpts needed for the next decision.'
+
+export const COLLABORATION_GUIDANCE = 'Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
 
 export const GPT_CUA_GUIDANCE = "Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface."
 
@@ -27,6 +35,8 @@ const COMMON_SECTION_ORDER = 5100
 const GPT_SECTION_ORDER = 5101
 const NON_GPT_BATCH_SECTION_NAME = 'model-behavior:non-gpt'
 const NON_GPT_BATCH_SECTION_ORDER = 5102
+const COLLABORATION_SECTION_NAME = 'model-behavior:collaboration'
+const COLLABORATION_SECTION_ORDER = 5103
 const RUN_CODE_GUIDANCE_ANCHOR = 'Execute a TypeScript program against the available tools.'
 
 export function isAdvisorAgent(agent) {
@@ -128,8 +138,14 @@ function applyToTool(tool, gpt, advisor) {
 	let changed = false
 	const next = { ...tool }
 	let description = applyBaselineGuidance(tool.description)
-	if (!gpt && typeof description === 'string' && description.includes(RUN_CODE_GUIDANCE_ANCHOR) && !description.includes(RUN_CODE_GUIDANCE)) {
-		description = `${description}\n\n${RUN_CODE_GUIDANCE}`
+	if (typeof description === 'string' && (tool.name === 'run_code' || description.includes(RUN_CODE_GUIDANCE_ANCHOR))) {
+		// 复用已组装的工具声明时，先撤销上一模型的工作流提示
+		const previous = gpt ? RUN_CODE_GUIDANCE : GPT_RUN_CODE_GUIDANCE
+		if (description === previous) description = ''
+		if (description.endsWith('\n\n' + previous)) description = description.slice(0, -previous.length - 2)
+		const applies = gpt ? tool.name === 'run_code' : description.includes(RUN_CODE_GUIDANCE_ANCHOR)
+		const guidance = gpt ? GPT_RUN_CODE_GUIDANCE : RUN_CODE_GUIDANCE
+		if (applies && !description.includes(guidance)) description = description ? `${description}\n\n${guidance}` : guidance
 	}
 	if (gpt && tool.name === 'cua_run_code' && typeof description === 'string' && !description.includes(GPT_CUA_GUIDANCE)) {
 		description = description.length === 0 ? GPT_CUA_GUIDANCE : `${description} ${GPT_CUA_GUIDANCE}`
@@ -155,29 +171,52 @@ function setOwnedSection(sections, name, order, text) {
 	return [...sections, { name, order, text, interpolate: false }]
 }
 
+// 完整提示只保留一个段落，展示和增量提交都要在原文末尾追加协作要求
+function withCompleteGuidance(sections) {
+	const section = sections?.[0]
+	if (sections?.length !== 1 || !section?.complete || section.retire || section.kind === 'retired') return sections
+	if (section.text.includes(COLLABORATION_GUIDANCE)) return sections
+	const text = section.text ? `${section.text}\n\n${COLLABORATION_GUIDANCE}` : COLLABORATION_GUIDANCE
+	return [{ ...section, text }]
+}
+
 export function applyModelSections(assembly, context) {
 	if (assembly === null || typeof assembly !== 'object') return assembly
 	if (!Array.isArray(assembly.sections)) return assembly
+	const complete = assembly.sections.find(section => section?.complete)
+	if (complete) {
+		const sections = withCompleteGuidance(assembly.sections.length === 1 ? assembly.sections : [complete])
+		return sections === assembly.sections ? assembly : { ...assembly, sections }
+	}
 	const advisor = isAdvisorAgent(context?.agent)
 	const mapped = assembly.sections.map(section => {
 		if (section === null || typeof section !== 'object' || typeof section.text !== 'string') return section
 		// 空文本撤销旧会话的指导，省略 section 会让旧指导继续生效
-		if (section.name === 'tool:edit' || section.name === 'tool:write') return section.text ? { ...section, text: '' } : section
+		if (BLOCKED_TOOLS.some(name => section.name === `tool:${name}`)) return section.text ? { ...section, text: '' } : section
 		let text = advisor ? applyFileGuidance(section.text) : applyBaselineGuidance(section.text)
-		// 仅兜底代理本地同名注册，匹配 SDK 两张类型表的顶层成员及其单行说明
-		if (section.name === 'tools:sdk' && /^  (?:edit|write):/m.test(text)) {
-			text = text.replace(/^(?:  \/\*\* .* \*\/\n)?  (?:edit|write): .*\n(?:    .*\n|  \}.*\n)*/gm, '')
+		// 委派工具共用一段指导，本地同名注册会让禁用工具重新出现在列表里
+		if (section.name === 'tool:subagent') {
+			const delegation = /^Start independent delegations with (.+?) together in one assistant message/.exec(text)
+			if (delegation) {
+				const available = delegation[1].split(' or ').filter(name => !BLOCKED_TOOLS.includes(name.slice(1, -1)))
+				text = available.length ? text.replace(delegation[1], available.join(' or ')) : ''
+			}
 		}
+		// 仅兜底代理本地同名注册，匹配 SDK 两张类型表的顶层成员及其单行说明
+		if (section.name === 'tools:sdk') text = text.replace(BLOCKED_SDK_MEMBER, '')
 		return text === section.text ? section : { ...section, text }
 	})
 	let nextSections = mapped.every((section, index) => section === assembly.sections[index]) ? assembly.sections : mapped
+	nextSections = setOwnedSection(nextSections, COLLABORATION_SECTION_NAME, COLLABORATION_SECTION_ORDER, COLLABORATION_GUIDANCE)
 	if (advisor) return nextSections === assembly.sections ? assembly : { ...assembly, sections: nextSections }
 	const gpt = isGptModel(readModelId(context))
 	// PromptPresentation 不含 tools；宿主只对同一 scope 的 toolStep 提供本步最终声明
 	const declaredTools = getDeclaredTools(context)
+	const hasRunCode = (declaredTools ?? assembly.tools)?.some(tool => tool?.name === 'run_code')
+	const gptGuidance = hasRunCode ? GPT_PTC_BATCH_GUIDANCE : GPT_BATCH_GUIDANCE
 	nextSections = setOwnedSection(nextSections, COMMON_SECTION_NAME, COMMON_SECTION_ORDER, COMMON_BOUNDARY)
 	// DSH 的系统提示词是增量提交：模型切走时不能省略旧 section，要用同名空文本撤销
-	nextSections = setOwnedSection(nextSections, GPT_SECTION_NAME, GPT_SECTION_ORDER, gpt ? GPT_BATCH_GUIDANCE : '')
+	nextSections = setOwnedSection(nextSections, GPT_SECTION_NAME, GPT_SECTION_ORDER, gpt ? gptGuidance : '')
 	nextSections = setOwnedSection(nextSections, NON_GPT_BATCH_SECTION_NAME, NON_GPT_BATCH_SECTION_ORDER, gpt || hasRunCodeGuidanceAnchor(assembly.tools, declaredTools) ? '' : NON_GPT_BATCH_GUIDANCE)
 	if (nextSections === assembly.sections) return assembly
 	return { ...assembly, sections: nextSections }
@@ -189,7 +228,7 @@ export function applyModelTools(assembly, context) {
 	const advisor = isAdvisorAgent(context?.agent)
 	const gpt = !advisor && isGptModel(readModelId(context))
 	const mapped = assembly.tools
-		.filter(tool => !BLOCKED_FILE_TOOLS.includes(tool?.name))
+		.filter(tool => !BLOCKED_TOOLS.includes(tool?.name))
 		.map(tool => applyToTool(tool, gpt, advisor))
 	const unchanged = mapped.length === assembly.tools.length && mapped.every((tool, index) => tool === assembly.tools[index])
 	let nextAssembly = unchanged ? assembly : { ...assembly, tools: mapped }
@@ -217,21 +256,36 @@ function installAssemblePatch(service, transform) {
 	let patch = ASSEMBLE_PATCHES.get(service)
 	if (patch === undefined) {
 		const layers = new Set()
+		// DSH 在瀑布后恢复完整提示，并将渲染副本交给 systemUpdates，详见文档/机制/模型画像.md
+		const originalUpdates = service.systemUpdates
+		const ownedUpdates = Object.hasOwn(service, 'systemUpdates')
+		const patchedUpdates = function (session, sections, retry) {
+			return originalUpdates.call(this, session, withCompleteGuidance(sections), retry)
+		}
 		const patched = async function (...args) {
 			let assembly = await original.apply(this, args)
+			const sections = withCompleteGuidance(assembly?.sections)
+			if (sections !== assembly?.sections) assembly = { ...assembly, sections }
 			for (const layer of layers) assembly = layer(assembly, args[0])
 			return assembly
 		}
 		const owned = Object.hasOwn(service, 'assemble')
 		const dispose = () => {
-			if (service.assemble !== patched) return
-			if (owned) service.assemble = original
-			else delete service.assemble
+			if (service.systemUpdates === patchedUpdates) {
+				if (ownedUpdates) service.systemUpdates = originalUpdates
+				else delete service.systemUpdates
+			}
+			if (service.assemble === patched) {
+				if (owned) service.assemble = original
+				else delete service.assemble
+			}
 			ASSEMBLE_PATCHES.delete(service)
 		}
 		try {
 			service.assemble = patched
+			if (typeof originalUpdates === 'function') service.systemUpdates = patchedUpdates
 		} catch {
+			dispose()
 			return () => {}
 		}
 		patch = { layers, dispose }
