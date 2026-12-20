@@ -1,6 +1,6 @@
 name: Release
 
-# 推送 vYYYY.MMDD.N 标签后创建 GitHub Release。当天首版 N 为 0，后续依次递增。
+# 推送 vYYYY.MMDD.N 标签后发布 npm 并创建 GitHub Release。当天首版 N 为 0，后续依次递增。
 # 标签与变更日志保留四位月日，npm 版本按 SemVer 省略月日开头的零。
 #
 # 报告取自 CHANGELOG.md 里与这个标签同名的那一段（`## [2027.0105.0] …`）：发版前的规矩只有一条 ——
@@ -8,7 +8,8 @@ name: Release
 # 就退回 GitHub 自动生成的提交清单（不会因此挂掉）。
 #
 # 本包**零构建**：仓库里放的就是产物（`plugins/` 与 `cordis.patch.yml`），所以这里没有构建步骤，
-# 只做「发版前结构自检 + 离线自测 + 建 Release」。
+# 只做「发版前结构自检 + 离线自测 + 发布 npm + 建 GitHub Release」。
+# npm 发布用仓库 Actions secret NPM_TOKEN，经 NODE_AUTH_TOKEN 交给 npm；令牌不写进仓库。
 #
 # `exports` 里允许 glob 键（本包有 `./locale/*.json`——dsh 正是靠它按完整 specifier 解析插件
 # locale 的），这类键只校验 glob 所在目录存在：`fs.existsSync` 不认通配符，直接拿字面路径去查
@@ -32,6 +33,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          registry-url: https://registry.npmjs.org
 
       - name: 安装运行依赖
         run: npm install --ignore-scripts --no-audit --no-fund
@@ -64,6 +66,23 @@ jobs:
 
       - name: 离线自测：包结构、工具限制、模型画像与预设选择
         run: node plugins/self-test.mjs
+
+      - name: 发布到 npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          published=$(npm view "$name@$version" gitHead --registry https://registry.npmjs.org 2>/dev/null || true)
+          if [ -n "$published" ]; then
+            if [ "$published" != "$GITHUB_SHA" ]; then
+              echo "::error::$name@$version 已由提交 $published 发布，不是当前提交 $GITHUB_SHA"
+              exit 1
+            fi
+            echo "$name@$version 已由当前提交发布，跳过重复发布"
+            exit 0
+          fi
+          npm publish --access public --registry https://registry.npmjs.org
 
       - name: Take this version's notes out of CHANGELOG.md
         run: |
