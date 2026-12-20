@@ -18,7 +18,7 @@ export const GPT_PTC_BATCH_GUIDANCE = 'Within one `run_code` call, batch indepen
 
 export const GPT_RUN_CODE_GUIDANCE = 'Use `run_code` to complete a workflow in one call when the next steps can be determined in code. Pass intermediate results directly between tools. For example, search for matches, read the surrounding lines, and `inspect` only the excerpts needed for the next decision.'
 
-export const COLLABORATION_GUIDANCE = 'Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
+export const COLLABORATION_GUIDANCE = 'Only use subagents when explicitly requested by the user. `consult_advisor` is an exception to this rule: when the tool is available, use it to obtain a second opinion from the configured advisor as its tool guidance recommends, without requiring the user to explicitly request the consultation; the rule still applies to all other subagent delegation. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
 
 export const GPT_CUA_GUIDANCE = "Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface."
 

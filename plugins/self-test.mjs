@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { apply as applyAgentPreset, getAutoPreset, isGptAutoStandard } from './agent-preset.mjs'
 import {
+	COLLABORATION_GUIDANCE,
 	COMMON_BOUNDARY,
 	GPT_BATCH_GUIDANCE,
 	GPT_CUA_GUIDANCE,
@@ -77,7 +78,9 @@ const gptContext = { modelSelection: { provider: 'p', model: 'gpt-6.3-astra' } }
 const dsContext = { modelSelection: { provider: 'p', model: 'deepseek-v4.1-flash' } }
 const sectionText = (assembly, name) => assembly.sections.find(section => section?.name === name)?.text
 
-const collaborationGuidance = 'Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
+const collaborationGuidance = 'Only use subagents when explicitly requested by the user. `consult_advisor` is an exception to this rule: when the tool is available, use it to obtain a second opinion from the configured advisor as its tool guidance recommends, without requiring the user to explicitly request the consultation; the rule still applies to all other subagent delegation. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.'
+equal(COLLABORATION_GUIDANCE, collaborationGuidance, '导出的协作要求与测试基准一致')
+ok(collaborationGuidance.includes('`consult_advisor` is an exception to this rule') && collaborationGuidance.includes('when the tool is available') && collaborationGuidance.includes('the rule still applies to all other subagent delegation'), '协作要求明确豁免顾问工具，同时继续限制其他子代理委派')
 const forGpt = applyModelBehavior(BASE, gptContext)
 equal(sectionText(forGpt, 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 普通模式保留原批量调用引导')
 equal(sectionText(forGpt, 'model-behavior:non-gpt'), '', 'GPT 画像不收到非 GPT 批量引导')

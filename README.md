@@ -4,7 +4,7 @@
 
 ## 做什么
 
-- **全局协作要求**适用于所有模型和预设，包括子代理及顾问。仅在用户明确要求时使用子代理，主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
+- **全局协作要求**适用于所有模型和预设，包括子代理及顾问。仅在用户明确要求时使用子代理；`consult_advisor` 是例外，工具可用时按工具说明用它征求第二意见，无需用户明确要求，规则仍适用于其他所有子代理委派。同时主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
 - **GPT 画像**在 PTC 模式下提供批量调用和 `run_code` 工作流引导，普通模式保留通用批量调用引导。`cua_run_code` 的描述单独追加界面操作引导。
 - **非 GPT 画像**：普通工具上下文在 `model-behavior:non-gpt` section 写与 GPT 画像相同的批量调用引导；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时，在 description 末尾追加一句精简的 `run_code` 工作流引导（`run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.`），并清空该 section 避免和普通批量引导重复。
 - **全局工具限制**覆盖所有模型、预设和代理（含 PTC、子代理及顾问）。禁用 `edit`、`write` 和 `subagent_fork`，保留原预设提供的 `apply_patch`、`read`、`read_image` 和普通 `subagent`，不给只读预设新增工具。
@@ -21,7 +21,7 @@
 
 ### 全局协作要求
 
-> Only use subagents when explicitly requested by the user. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.
+> Only use subagents when explicitly requested by the user. `consult_advisor` is an exception to this rule: when the tool is available, use it to obtain a second opinion from the configured advisor as its tool guidance recommends, without requiring the user to explicitly request the consultation; the rule still applies to all other subagent delegation. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.
 
 常规预设使用独立的 `model-behavior:collaboration` 段。聊天、极简和顾问等使用完整系统提示的预设在原文末尾追加同一段英文。此要求不改变工具权限。
 
