@@ -6,8 +6,7 @@
  */
 
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
-export const BLOCKED_TOOLS = Object.freeze(['edit', 'write', 'subagent_fork'])
-export { BLOCKED_TOOLS as BLOCKED_FILE_TOOLS }
+export const BLOCKED_TOOLS = Object.freeze(['subagent_fork'])
 const BLOCKED_SDK_MEMBER = new RegExp(String.raw`^(?:  \/\*\* .* \*\/\n)?  (?:${BLOCKED_TOOLS.join('|')}): .*\n(?:    .*\n|  \}.*\n)*`, 'gm')
 
 export const COMMON_BOUNDARY = 'Do reversible work that is part of the current request (reading files, editing code, running tests, cleaning up temporary files you created in this session) directly; for irreversible or out-of-scope operations (deleting or overwriting user data, rewriting git history, modifying global configuration or credentials, installing dependencies, operating on content outside the workspace, etc.), ask the user first.'
@@ -24,7 +23,7 @@ export const GPT_CUA_GUIDANCE = "Prefer cua_run_code when you need to inspect or
 
 export const NON_GPT_BATCH_GUIDANCE = GPT_BATCH_GUIDANCE
 
-export const RUN_CODE_GUIDANCE = 'run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.'
+export const RUN_CODE_GUIDANCE = GPT_RUN_CODE_GUIDANCE + ' ' + GPT_PTC_BATCH_GUIDANCE + ' `run_code` is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.'
 
 const SUBAGENT_WAIT_EN = 'Once a subagent starts working, stop other work and wait for its result before continuing.'
 const WRITE_LIMIT_EN = 'Do not use Python, shell scripts, or similar methods for these file operations.'
@@ -58,14 +57,15 @@ function readModelId(context) {
 	return typeof current?.model === 'string' ? current.model : undefined
 }
 
+// 去掉 DSH 原文对文件工具的偏好，让 edit、write 和 apply_patch 由模型自选
 function applyFileGuidance(text) {
 	if (typeof text !== 'string' || text.length === 0) return text
 	return text
-		.replace('Prefer apply_patch over separate edit calls for changes across files or separated regions.', 'Use apply_patch for file changes.')
-		.replace('prefer shell/read/write/edit for bounded one-shot operations.', 'prefer shell/read/apply_patch for bounded one-shot operations.')
-		.replace('Filter its lines in memory, or save it with await tools.write({ file_path: path, content: tree }) to a new workspace file. Search its contents with tools.grep({ path, pattern }) and use tools.read around a matching line.', 'Filter its lines in memory.')
+		.replace('Prefer apply_patch over separate edit calls for changes across files or separated regions. ', '')
 		.replace('Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.',
-			`Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and single changes. ${WRITE_LIMIT_EN} Group related changes in one patch.`)
+			`Create, update, delete, or move UTF-8 text files with one patch. ${WRITE_LIMIT_EN} Group related changes in one patch.`)
+		.replace(' and prefer edit for targeted changes', '')
+		.replace('; prefer shell/read/write/edit for bounded one-shot operations', '')
 }
 
 /** 这些是跨模型的通用工作约定，不随模型画像变化。 */

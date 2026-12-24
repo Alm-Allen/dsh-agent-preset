@@ -1,13 +1,13 @@
 # 智能体预设（dsh-agent-preset）
 
-这个 DSH 插件按模型调整行为提示词，保留主会话预设，并为所有代理禁用 `edit`、`write` 和 `subagent_fork`。原生文件写入只保留 `apply_patch`。它不翻译提示词，也不新增或覆盖 Agent 预设。
+这个 DSH 插件按模型调整行为提示词，保留主会话预设，并为所有代理禁用 `subagent_fork`。原生的 `edit`、`write` 和 `apply_patch` 文件工具可用。它不翻译提示词，也不新增或覆盖 Agent 预设。
 
 ## 做什么
 
 - **全局协作要求**适用于所有模型和预设，包括子代理及顾问。仅在用户明确要求时使用子代理；`consult_advisor` 是例外，工具可用时按工具说明用它征求第二意见，无需用户明确要求，规则仍适用于其他所有子代理委派。同时主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
 - **GPT 画像**在 PTC 模式下提供批量调用和 `run_code` 工作流引导，普通模式保留通用批量调用引导。`cua_run_code` 的描述单独追加界面操作引导。
-- **非 GPT 画像**：普通工具上下文在 `model-behavior:non-gpt` section 写与 GPT 画像相同的批量调用引导；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时，在 description 末尾追加一句精简的 `run_code` 工作流引导（`run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.`），并清空该 section 避免和普通批量引导重复。
-- **全局工具限制**覆盖所有模型、预设和代理（含 PTC、子代理及顾问）。禁用 `edit`、`write` 和 `subagent_fork`，保留原预设提供的 `apply_patch`、`read`、`read_image` 和普通 `subagent`，不给只读预设新增工具。
+- **非 GPT 画像**：普通工具上下文在 `model-behavior:non-gpt` section 写与 GPT 画像相同的批量调用引导；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时，在 description 末尾追加基于 GPT 画像的 `GPT_RUN_CODE_GUIDANCE` 与 `GPT_PTC_BATCH_GUIDANCE` 扩写的 `run_code` 工作流引导，并清空该 section 避免和普通批量引导重复。
+- **全局工具限制**覆盖所有模型、预设和代理（含 PTC、子代理及顾问）。只禁用 `subagent_fork`，保留原预设提供的 `edit`、`write`、`apply_patch`、`read`、`read_image` 和普通 `subagent`，不给只读预设新增工具。
 - **通用基线**：保留安全边界、禁止用 Python / shell 写文件和子代理启动后停等约定。
 - **主会话保留手动选择或默认的预设**，发送首条消息和切换模型都不会触发插件改选预设。能独立选择预设的子代理在首轮按模型 ID 匹配，忽略大小写。任意位置包含 `deepseek` 时优先选 PTC，整个 ID 或最后一段以 `gpt` 开头时选标准模式，其他模型继承父代理。`dsh-tools-advisor` 豁免自动选择预设。
 - **保留运行时上下文屏蔽**：bundle 层继续禁用 `dsh-harness-dev-context`（不注入检出目录和 Web GUI 的 section 与两条运行时上下文）；宿主 `agent/pre-step` 过滤 PTC 环境重置提醒和 `time-context` 时间快照，其他 `ptc-mode` 上下文（spill、图片等）保留，同一过滤也覆盖 `dsh-tools-advisor`，不影响其自动预设选择、模型画像与 Timeline 进度提醒的豁免。
@@ -28,8 +28,8 @@
 ### 通用基线
 
 - 在第一段 `model-behavior:common` section 写入安全边界：可逆且属于当前请求的工作直接做；不可逆或超出请求范围的操作先问用户。
-- 在代理创建和插件加载时通过 `agent.ctx.tools.restrict` 移除继承的 `edit`、`write` 和 `subagent_fork`，原生列表和 PTC 程序绑定同步生效。代理本地重新注册的同名工具由 `tools.guard` 拒绝执行，并在最终声明和 PTC SDK 提示中隐藏。卸载插件时释放限制。
-- 清空禁用工具的指导，清理补丁、终端和共享委派说明中的旧引用。文件创建、修改、删除、移动统一使用 `apply_patch`，包括整体替换和单处修改。限制只针对工具名称，不改变脚本和终端的文件系统权限。
+- 在代理创建和插件加载时通过 `agent.ctx.tools.restrict` 移除继承的 `subagent_fork`，原生列表和 PTC 程序绑定同步生效。代理本地重新注册的同名工具由 `tools.guard` 拒绝执行，并在最终声明和 PTC SDK 提示中隐藏。卸载插件时释放限制。
+- 清空 `subagent_fork` 的指导，清理共享委派说明中的旧引用。`edit`、`write` 和 `apply_patch` 没有优先级，由模型按情况自行选择；DSH 原文里三者的相对偏好措辞会被去掉，其余工具指导保持原文。限制只针对工具名称，不改变脚本和终端的文件系统权限。
 - 将原生子代理委派句里的「and continue useful work while they run.」替换为「Once a subagent starts working, stop other work and wait for its result before continuing.」。
 
 ### GPT 画像
@@ -52,7 +52,7 @@
 只在不是 GPT 画像时生效：
 
 - 没有 `run_code` 锚点的普通工具上下文：`model-behavior:non-gpt` section 写入与 GPT 画像相同的 `When possible, batch independent tool calls to improve efficiency and reduce the number of turns.`。
-- 最终工具 description 含 `Execute a TypeScript program against the available tools.` 时：末尾追加一句 `run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.`，并把 `model-behavior:non-gpt` section 置空，普通模式专属的末尾提示不混入。
+- 最终工具 description 含 `Execute a TypeScript program against the available tools.` 时：末尾追加基于 GPT 画像详细版扩写的 `run_code` 工作流引导（`GPT_RUN_CODE_GUIDANCE` + `GPT_PTC_BATCH_GUIDANCE` 的完整内容），并把 `model-behavior:non-gpt` section 置空，普通模式专属的末尾提示不混入。
 
 实现在 [plugins/model-behavior.mjs](plugins/model-behavior.mjs)。DSH 的 `system-prompt/assemble` 瀑布的 `PromptPresentation` 不携带最终 tools，但 `context.toolStep.declarations` 是本步最终工具声明，用来在渲染前判断非 GPT 的 `run_code` 锚点并清空 `model-behavior:non-gpt`；另包装 `ctx.systemPrompt.assemble` 对最终 tools 做描述改写（幂等）。模型取本次组装的 `context.modelSelection.model`，没有才回退 `context.agent.model.current()`。
 
@@ -82,16 +82,16 @@ dsh plugin --profile web add @alm-allen/dsh-agent-preset
 
 | 模式 | 在会话日志中检查 | 预期结果 |
 | --- | --- | --- |
-| 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`、`subagent`，无 `edit`、`write`、`subagent_fork` |
-| PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的 `ToolArgsMap` 和 `ToolOutputMap` | 两张表均有 `apply_patch`、`subagent`，无 `edit`、`write`、`subagent_fork` |
+| 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
+| PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的 `ToolArgsMap` 和 `ToolOutputMap` | 两张表均有 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
 | PTC（GPT） | 首条消息后的预设、`model-behavior:gpt` 和 `request/header` 的 `run_code` 描述 | 保持 PTC，系统段包含一次 PTC 批量引导，工具描述包含一次 GPT 工作流引导 |
 | 标准、PTC、聊天、极简 | `system/message` 中的协作要求 | 标准和 PTC 有独立的 `model-behavior:collaboration` 段，聊天和极简在完整系统提示末尾追加同一段文字，均只出现一次 |
 
-检查的是完整工具名。`schedule_edit`、`workspace-write` 或其他工具的 `action: "edit"` 参数不代表文件工具仍然存在。插件不改写已提交的会话历史。
+检查的是完整工具名。`schedule_edit` 是日程工具，`workspace-write` 是权限模式名，其他工具的 `action: "edit"` 参数也不是 `edit` 文件工具。插件不改写已提交的会话历史。
 
 ## 兼容性
 
-文件工具限制已在 DSH Desktop **0.3.0-rc.4** 的标准和 PTC 会话中验证。本包通过 bundle patch 插入宿主插件，并在 bundle 顶层禁用 `dsh-harness-dev-context`，不复制或替换原生预设。
+`subagent_fork` 工具限制已在 DSH Desktop **0.3.0-rc.4** 的标准和 PTC 会话中验证。本包通过 bundle patch 插入宿主插件，并在 bundle 顶层禁用 `dsh-harness-dev-context`，不复制或替换原生预设。
 
 DSH 升级时，复核代理工具的继承限制、调用守卫、PTC SDK 类型表格式和工具说明原文。另需检查 `systemPrompt.assemble` 的覆盖顺序、`AssembleContext.modelSelection`、`refreshContext` 的 `timeline:maintenance` 上下文以及 `agent/pre-step` 的两条提醒前缀。
 

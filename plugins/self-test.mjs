@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { apply as applyAgentPreset, getAutoPreset, isGptAutoStandard } from './agent-preset.mjs'
 import {
+	BLOCKED_TOOLS,
 	COLLABORATION_GUIDANCE,
 	COMMON_BOUNDARY,
 	GPT_BATCH_GUIDANCE,
@@ -63,7 +64,7 @@ ok(!patch.includes('time-context'), '不改 shipped 预设；time-context 改由
 equal(GPT_BATCH_GUIDANCE, 'When possible, batch independent tool calls to improve efficiency and reduce the number of turns.', '批量引导是一句英文轻量引导')
 equal(GPT_CUA_GUIDANCE, "Prefer cua_run_code when you need to inspect or interact with a desktop application's user interface.", 'cua_run_code 的引导限定了桌面用户界面场景')
 equal(NON_GPT_BATCH_GUIDANCE, GPT_BATCH_GUIDANCE, '非 GPT 批量引导与 GPT 同款')
-equal(RUN_CODE_GUIDANCE, 'run_code is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.', 'run_code 引导精简为一句话')
+equal(RUN_CODE_GUIDANCE, 'Use `run_code` to complete a workflow in one call when the next steps can be determined in code. Pass intermediate results directly between tools. For example, search for matches, read the surrounding lines, and `inspect` only the excerpts needed for the next decision. Within one `run_code` call, batch independent read-only tool calls with `Promise.all` and use `await` to sequence dependent steps. `run_code` is not just for batching calls — it can be a micro-workflow; do as much as possible in one round to reduce agent steps.', '非 GPT 的 run_code 引导详述 GPT 画像的工作流与批量调用提示')
 for (const model of ['gpt-5', 'GPT', 'gpt-6.3-astra', 'openai/gpt-5', 'vendor/openai/GPT-5']) ok(isGptModel(model), `${model} 归入 GPT 画像`)
 for (const model of ['deepseek-v4.1-flash', 'claude-sonnet', 'xdeepseek', undefined]) ok(!isGptModel(model), `${String(model)} 不归入 GPT 画像`)
 ok(!applyBaselineGuidance('').includes(undefined), '空文本原样返回')
@@ -114,21 +115,28 @@ const withGuidance = applyModelBehavior(completePrompt, dsContext)
 equal(withGuidance.sections, [{ ...completePrompt.sections[0], text: `Custom persona\n\n${collaborationGuidance}` }], '完整提示保留身份原文，只追加协作要求')
 ok(applyModelBehavior(withGuidance, gptContext) === withGuidance, '完整提示切换模型不重复追加')
 
-// 通用行为约定：子代理等待与 apply_patch，按原句做最小增补
+// 通用行为约定：子代理等待，并消除 edit、write 与 apply_patch 之间的优先级
 const waitText = 'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8.'
 const waitOut = applyBaselineGuidance(waitText)
 ok(waitOut.includes('Once a subagent starts working, stop other work and wait for its result before continuing.') && !waitOut.includes('continue useful work while they run'), '子代理启动后停等保留')
 equal(applyBaselineGuidance(waitOut), waitOut, '子代理等待引导幂等')
 const nativeWriteDesc = 'Create or fully replace a UTF-8 text file.'
 const nativeWriteGuidance = 'Read an existing file before overwriting it with write and prefer edit for targeted changes.'
+const writeGuidanceWithoutPreference = 'Read an existing file before overwriting it with write.'
 const nativeEditDesc = 'Edit an existing UTF-8 text file by replacing literal text.'
 const nativeEditGuidance = 'Read a file before editing it unless you just created or edited it in this session.'
 const applyDesc = 'Create, update, delete, or move UTF-8 text files with one patch; prefer it over multiple edit calls when a change spans several files or separated regions.'
-const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Always use apply_patch for these operations, including new files, full replacements, and single changes. Do not use Python, shell scripts, or similar methods for these file operations. Group related changes in one patch.'
-equal(applyBaselineGuidance(applyDesc), applyOut, 'apply_patch 描述统一要求使用 apply_patch 并保留写入限制')
+const applyOut = 'Create, update, delete, or move UTF-8 text files with one patch. Do not use Python, shell scripts, or similar methods for these file operations. Group related changes in one patch.'
+equal(applyBaselineGuidance(applyDesc), applyOut, 'apply_patch 描述去掉对 edit 的相对偏好并保留写入限制')
 ok(applyBaselineGuidance(applyOut) === applyOut, 'apply_patch 引导幂等')
-const blockedNames = ['edit', 'write', 'subagent_fork']
-const allowedNames = ['apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit', 'subagent', 'subagent_fork_extra']
+ok(!/prefer|always use apply_patch/i.test(applyOut), 'apply_patch 描述不含文件工具优先级措辞')
+equal(applyBaselineGuidance(nativeWriteGuidance), writeGuidanceWithoutPreference, 'write 指导去掉对 edit 的偏好')
+equal(applyBaselineGuidance('Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough context.'), 'Give every hunk enough context.', 'apply_patch 指导去掉对 edit 的偏好')
+equal(applyBaselineGuidance('Use a terminal; prefer shell/read/write/edit for bounded one-shot operations.'), 'Use a terminal.', '终端指导直接删除偏好')
+const blockedNames = ['subagent_fork']
+const restoredFileToolNames = ['write', 'edit']
+const allowedNames = ['write', 'edit', 'apply_patch', 'read', 'read_image', 'todo_write', 'schedule_edit', 'subagent', 'subagent_fork_extra']
+equal(BLOCKED_TOOLS, blockedNames, '全局禁用名单只保留 subagent_fork')
 const testTools = [
 	{ name: 'write', description: nativeWriteDesc, parameters: { type: 'object', properties: {} } },
 	{ name: 'edit', description: nativeEditDesc, parameters: { type: 'object', properties: {} } },
@@ -142,24 +150,26 @@ const testAssembly = { ...BASE, tools: testTools, sections: [
 	{ name: 'tool:edit', text: nativeEditGuidance },
 	{ name: 'tool:subagent_fork', text: 'Fork guidance' },
 	{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork` or `subagent`') },
-	{ name: 'tools:sdk', text: '  /** Fork */\n  subagent_fork: {\n    prompt: string\n  }\n  subagent_fork_extra: string\n  subagent_fork: unknown\n  subagent: unknown\n' },
+	{ name: 'tools:sdk', text: '  /** Edit */\n  edit: {\n    file_path: string\n  }\n  /** Write */\n  write: {\n    file_path: string\n  }\n  /** Fork */\n  subagent_fork: {\n    prompt: string\n  }\n  subagent_fork_extra: string\n  subagent_fork: unknown\n  subagent: unknown\n' },
 	{ name: 'tool:apply_patch', text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough context.' },
 	{ name: 'tool:pty', text: 'Use a terminal; prefer shell/read/write/edit for bounded one-shot operations.' },
 ] }
 for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext], ['子代理', { agent: { session: { header: { origin: 'subagent' } } } }], ['顾问', { agent: advisorAgent }], ['未知模型', {}]]) {
 	const applied = applyModelBehavior(testAssembly, context)
 	equal(sectionText(applied, 'model-behavior:collaboration'), collaborationGuidance, label + ' 逐字注入全局协作要求')
-	equal(applied.tools.find(tool => tool.name === 'apply_patch').description, applyOut, label + ' 的 apply_patch 描述统一要求使用 apply_patch')
-	equal(applied.tools.map(tool => tool.name), allowedNames, label + ' 只移除精确同名的 edit、write 和 subagent_fork')
+	equal(applied.tools.find(tool => tool.name === 'apply_patch').description, applyOut, label + ' 的 apply_patch 描述已去掉文件工具优先级')
+	equal(applied.tools.map(tool => tool.name), allowedNames, label + ' 只移除精确同名的 subagent_fork，保留 edit 和 write')
 	for (const name of blockedNames) equal(sectionText(applied, 'tool:' + name), '', `${label} 撤销 ${name} 指导`)
+	for (const name of restoredFileToolNames) equal(sectionText(applied, 'tool:' + name), name === 'edit' ? nativeEditGuidance : writeGuidanceWithoutPreference, `${label} 保留 ${name} 去掉偏好后的指导`)
 	equal(sectionText(applied, 'tool:subagent'), context.agent === advisorAgent ? waitText : waitOut, label + ' 保留普通子代理指导')
-	equal(sectionText(applied, 'tools:sdk'), '  subagent_fork_extra: string\n  subagent: unknown\n', label + ' 只删除 SDK 中的同名工具及其说明')
-	equal(sectionText(applied, 'tool:apply_patch'), 'Use apply_patch for file changes. Give every hunk enough context.', label + ' 补丁指导不提 edit')
-	equal(sectionText(applied, 'tool:pty'), 'Use a terminal; prefer shell/read/apply_patch for bounded one-shot operations.', label + ' 终端指导不提旧工具')
+	equal(sectionText(applied, 'tools:sdk'), '  /** Edit */\n  edit: {\n    file_path: string\n  }\n  /** Write */\n  write: {\n    file_path: string\n  }\n  subagent_fork_extra: string\n  subagent: unknown\n', label + ' 只删除 SDK 中的 subagent_fork 及其说明')
+	equal(sectionText(applied, 'tool:apply_patch'), 'Give every hunk enough context.', label + ' 补丁指导不提 edit 也不偏向 apply_patch')
+	equal(sectionText(applied, 'tool:pty'), 'Use a terminal.', label + ' 终端指导直接删除偏好')
 	ok(applyModelBehavior(applied, context) === applied, label + ' 重复限制工具不改变结果')
 }
 ok(testTools.length === blockedNames.length + allowedNames.length && testAssembly.sections[0].text === nativeWriteGuidance, '不修改共享定义和原始提示')
-ok(applyModelTools({ tools: [{ name: 'write' }] }, gptContext).tools.length === 0, '列表只含禁用工具时也会清空')
+ok(applyModelTools({ tools: [{ name: 'subagent_fork' }] }, gptContext).tools.length === 0, '列表只含禁用工具时也会清空')
+ok(applyModelTools({ tools: [{ name: 'write' }] }, gptContext).tools[0].name === 'write', 'write 不再被最终工具列表过滤')
 const forkOnly = { sections: [{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork`') }] }
 equal(sectionText(applyModelSections(forkOnly, gptContext), 'tool:subagent'), '', '只有禁用的委派工具时清空共享指导')
 
@@ -184,7 +194,7 @@ equal(applyModelBehavior(customRunCode, dsContext).tools, WITH_RUNCODE.tools, '�
 const RUN_CODE_DESC = 'Execute a TypeScript program against the available tools. Takes two required arguments: `code`, the program to execute, and `description`, a short summary of what the program does. Call tools as `await tools.name(args)` per the declarations in the system prompt. Show selected text and images with inspect(...values).'
 const RUN_CODE_ASSEMBLY = { ...BASE, tools: [{ name: 'run_code', description: RUN_CODE_DESC, parameters: { type: 'object', properties: {} } }] }
 const forDsRunCode = applyModelBehavior(RUN_CODE_ASSEMBLY, dsContext)
-equal(forDsRunCode.tools[0].description, RUN_CODE_DESC + '\n\n' + RUN_CODE_GUIDANCE, '非 GPT 的 run_code 描述末尾追加一句话工作流引导')
+equal(forDsRunCode.tools[0].description, RUN_CODE_DESC + '\n\n' + RUN_CODE_GUIDANCE, '非 GPT 的 run_code 描述末尾追加详细工作流引导')
 equal(sectionText(forDsRunCode, 'model-behavior:non-gpt'), '', '非 GPT 的 run_code 工具不叠加普通批量调用引导')
 ok(applyModelBehavior(forDsRunCode, dsContext) === forDsRunCode, '非 GPT 的 run_code 引导幂等')
 const forGptRunCode = applyModelBehavior(RUN_CODE_ASSEMBLY, gptContext)
@@ -264,7 +274,7 @@ function host(rawTools = []) {
 	const active = new Set()
 	function mockAgent(preset) {
 		function restrict({ deny }) {
-			equal(deny, blockedNames, preset + ' 在工具解析前禁用 edit、write 和 subagent_fork')
+			equal(deny, blockedNames, preset + ' 在工具解析前只禁用 subagent_fork')
 			assert.ok(!active.has(agent))
 			active.add(agent)
 			return () => assert.ok(active.delete(agent))
@@ -317,7 +327,7 @@ function host(rawTools = []) {
 	equal(sectionText(applyModelSections(BASE, { ...gptContext, scope: {}, toolStep }), 'model-behavior:gpt'), GPT_BATCH_GUIDANCE, 'GPT 不使用其他作用域的 run_code 声明')
 	const got = await ctx.systemPrompt.assemble({ ...dsContext, scope, toolStep })
 	equal(sectionText(got, 'model-behavior:non-gpt'), '', '非 GPT 的最终工具带 run_code 锚点时清空普通批量 section')
-	ok(got.tools[0].description.endsWith(RUN_CODE_GUIDANCE), '非 GPT 的 run_code 描述仍追加一句话工作流引导')
+	ok(got.tools[0].description.endsWith(RUN_CODE_GUIDANCE), '非 GPT 的 run_code 描述仍追加详细工作流引导')
 	ok(!JSON.stringify(got.systemUpdates(false)).includes(GPT_BATCH_GUIDANCE), '非 GPT 的 systemUpdates 持久化内容不含普通批量引导')
 	equal(JSON.stringify(got.systemUpdates(false)).split(collaborationGuidance).length - 1, 1, '非 GPT 的 run_code 模式系统消息包含一次协作要求')
 	ok(JSON.stringify(got.systemUpdates(false)).includes('model-behavior:common'), '非 GPT 的 systemUpdates 仍包含通用安全边界')

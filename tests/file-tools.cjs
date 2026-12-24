@@ -11,12 +11,10 @@ const { PtcToolRegistry } = load('@deepseek-ai/dsh-tool-registry-ptc')
 const preset = require('../plugins/agent-preset.mjs')
 const { COLLABORATION_GUIDANCE, GPT_BATCH_GUIDANCE, GPT_PTC_BATCH_GUIDANCE, GPT_RUN_CODE_GUIDANCE, RUN_CODE_GUIDANCE } = require('../plugins/model-behavior.mjs')
 const blockedArgs = {
-	edit: { file_path: 'test', old_string: 'a', new_string: 'b' },
-	write: { file_path: 'test', content: 'a' },
 	subagent_fork: { description: 'Test blocked tool', prompt: 'test' },
 }
 const blockedNames = Object.keys(blockedArgs)
-const allowedNames = ['apply_patch', 'read', 'subagent']
+const allowedNames = ['apply_patch', 'edit', 'read', 'subagent', 'write']
 
 async function check(agentPreset, model) {
 	const ptc = agentPreset === 'ptc'
@@ -83,14 +81,18 @@ async function check(agentPreset, model) {
 			const gpt = model === 'gpt-5'
 			assert.deepEqual(batchGuidance, gpt ? [GPT_PTC_BATCH_GUIDANCE] : [])
 			const description = header.tools[0].description
-			assert.equal(description.split(GPT_RUN_CODE_GUIDANCE).length - 1, gpt ? 1 : 0)
+			assert.equal(description.split(GPT_RUN_CODE_GUIDANCE).length - 1, 1)
 			assert.equal(description.split(RUN_CODE_GUIDANCE).length - 1, gpt ? 0 : 1)
+			if (!gpt) assert.equal(description.split(GPT_PTC_BATCH_GUIDANCE).length - 1, 1)
 		}
 		const visible = prompt.sections.filter(section => section.text).map(section => section.text).join('\n')
-		assert.doesNotMatch(visible, /prefer edit|separate edit calls|multiple edit calls|before editing it|overwriting it with write|^  (edit|write):|subagent_fork/im)
+		assert.doesNotMatch(visible, /subagent_fork/im)
+		assert.match(visible, /before editing it/)
+		assert.match(visible, /overwriting it with write/)
 		assert.match(visible, /Start independent delegations with `subagent` together/)
-		assert.match(visible, /Use apply_patch for file changes/)
-		assert.match(ptc ? visible : prompt.tools.find(tool => tool.name === 'apply_patch').description, /Always use apply_patch/)
+		assert.doesNotMatch(visible, /prefer apply_patch|prefer edit|always use apply_patch|use apply_patch for file changes/i)
+		assert.match(visible, /Give every hunk enough surrounding context/)
+		assert.match(ptc ? visible : prompt.tools.find(tool => tool.name === 'apply_patch').description, /Do not use Python/)
 		if (ptc) {
 			const sdk = systemMessages.filter(message => message.source.sections.some(section => section.name === 'tools:sdk'))
 				.flatMap(message => message.content.map(block => block.text)).join('\n')
@@ -100,6 +102,7 @@ async function check(agentPreset, model) {
 				assert.deepEqual([...body.matchAll(/^  (\w+):/gm)].map(match => match[1]).sort(), allowedNames, map)
 			}
 		} else {
+			for (const name of ['edit', 'write']) assert.ok(ctx.tools.get(name, agent))
 			for (const name of blockedNames) assert.equal(ctx.tools.get(name, agent), undefined)
 		}
 		// 模拟其他插件在代理本地重注册同名工具，不能依赖继承限制

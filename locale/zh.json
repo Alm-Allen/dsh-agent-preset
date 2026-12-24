@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "智能体预设",
-    "description": "按模型注入行为引导。保留主会话的预设，仅为子代理按模型选择预设。所有代理禁用 edit、write 和 subagent_fork，原生文件写入只保留 apply_patch。"
+    "description": "按模型注入行为引导。保留主会话的预设，仅为子代理按模型选择预设。所有代理仅禁用 subagent_fork。"
   }
 }
