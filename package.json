@@ -1,6 +1,6 @@
 {
   "name": "@alm-allen/dsh-agent-preset",
-  "version": "2026.1224.0",
+  "version": "2026.1224.1",
   "description": "DSH 智能体预设按模型注入行为引导，仅为子代理自动选择预设。所有代理仅禁用 subagent_fork。",
   "type": "module",
   "license": "MIT",
