@@ -16,6 +16,15 @@ const blockedArgs = {
 const blockedNames = Object.keys(blockedArgs)
 const allowedNames = ['apply_patch', 'edit', 'read', 'subagent', 'write']
 
+// CLI 不含测试工具包，按宿主的注册流程让当前作用域负责注销测试代理
+function registerTestAgent(ctx, agent) {
+	if (typeof ctx.agents.register === 'function') return ctx.agents.register(agent)
+	return ctx.effect(async function* () {
+		yield ctx.agents.enter(agent)
+		await ctx.agents.announce(agent, 'startup')
+	}, 'registerTestAgent()')
+}
+
 async function check(agentPreset, model) {
 	const ptc = agentPreset === 'ptc'
 	const ctx = new Context()
@@ -55,9 +64,9 @@ async function check(agentPreset, model) {
 		const before = names(original)
 		assert.deepEqual(before, [...allowedNames, ...blockedNames].sort())
 		// 分别验证插件热加载时已有的代理和之后创建的代理
-		if (!ptc) await ctx.agents.register(agent)
+		if (!ptc) await registerTestAgent(ctx, agent)
 		const installed = await ctx.plugin(preset)
-		if (ptc) await ctx.agents.register(agent)
+		if (ptc) await registerTestAgent(ctx, agent)
 		const step = ToolStep.capture(ctx.tools, agent)
 		assert.deepEqual(names(step), allowedNames)
 		const config = { provider: 'test', model }
@@ -96,10 +105,17 @@ async function check(agentPreset, model) {
 		if (ptc) {
 			const sdk = systemMessages.filter(message => message.source.sections.some(section => section.name === 'tools:sdk'))
 				.flatMap(message => message.content.map(block => block.text)).join('\n')
-			for (const map of ['ToolArgsMap', 'ToolOutputMap']) {
-				const body = sdk.match(new RegExp(`${map} [^{]*\\{([\\s\\S]*?)^\\}`, 'm'))?.[1]
-				assert.ok(body, map)
-				assert.deepEqual([...body.matchAll(/^  (\w+):/gm)].map(match => match[1]).sort(), allowedNames, map)
+			if (sdk.includes('Available `run_code` tool `')) {
+				const headings = [...sdk.matchAll(/^Available `run_code` tool `(\w+)`:$/gm)]
+				const signatures = [...sdk.matchAll(/^tools\.(\w+): \(args: /gm)]
+				assert.deepEqual(headings.map(match => match[1]), allowedNames)
+				assert.deepEqual(signatures.map(match => match[1]), allowedNames)
+			} else {
+				for (const map of ['ToolArgsMap', 'ToolOutputMap']) {
+					const body = sdk.match(new RegExp(`${map} [^{]*\\{([\\s\\S]*?)^\\}`, 'm'))?.[1]
+					assert.ok(body, map)
+					assert.deepEqual([...body.matchAll(/^  (\w+):/gm)].map(match => match[1]).sort(), allowedNames, map)
+				}
 			}
 		} else {
 			for (const name of ['edit', 'write']) assert.ok(ctx.tools.get(name, agent))

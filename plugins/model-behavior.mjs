@@ -8,6 +8,7 @@
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
 export const BLOCKED_TOOLS = Object.freeze(['subagent_fork'])
 const BLOCKED_SDK_MEMBER = new RegExp(String.raw`^(?:  \/\*\* .* \*\/\n)?  (?:${BLOCKED_TOOLS.join('|')}): .*\n(?:    .*\n|  \}.*\n)*`, 'gm')
+const SDK_TOOL_SECTION = /(?:^|\n\n)Available `run_code` tool `(\w+)`:\n(?:\n[^\n]*\n)?```ts\ntools\.\1: \(args: [\s\S]*?\n```(?=\n|$)/g
 
 export const COMMON_BOUNDARY = 'Do reversible work that is part of the current request (reading files, editing code, running tests, cleaning up temporary files you created in this session) directly; for irreversible or out-of-scope operations (deleting or overwriting user data, rewriting git history, modifying global configuration or credentials, installing dependencies, operating on content outside the workspace, etc.), ask the user first.'
 
@@ -202,8 +203,12 @@ export function applyModelSections(assembly, context) {
 				text = available.length ? text.replace(delegation[1], available.join(' or ')) : ''
 			}
 		}
-		// 仅兜底代理本地同名注册，匹配 SDK 两张类型表的顶层成员及其单行说明
-		if (section.name === 'tools:sdk') text = text.replace(BLOCKED_SDK_MEMBER, '')
+		// 代理本地重注册会绕过继承限制。α 的参数与 RC 的工具成员缩进相同，两种格式要分开处理
+		if (section.name === 'tools:sdk') {
+			text = /^Available `run_code` tool `/m.test(text)
+				? text.replace(SDK_TOOL_SECTION, (block, name) => BLOCKED_TOOLS.includes(name) ? '' : block)
+				: text.replace(BLOCKED_SDK_MEMBER, '')
+		}
 		return text === section.text ? section : { ...section, text }
 	})
 	let nextSections = mapped.every((section, index) => section === assembly.sections[index]) ? assembly.sections : mapped

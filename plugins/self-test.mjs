@@ -173,6 +173,29 @@ ok(applyModelTools({ tools: [{ name: 'write' }] }, gptContext).tools[0].name ===
 const forkOnly = { sections: [{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork`') }] }
 equal(sectionText(applyModelSections(forkOnly, gptContext), 'tool:subagent'), '', '只有禁用的委派工具时清空共享指导')
 
+const sdkHeader = 'Program-only SDK bindings:\n\n```ts\ndeclare function inspect(...values: unknown[]): void;\n```'
+const sdkEdit = 'Available `run_code` tool `edit`:\n\nEdit a file.\n```ts\ntools.edit: (args: {\n  subagent_fork: string;\n}) => Promise<unknown>\n```'
+const sdkFork = 'Available `run_code` tool `subagent_fork`:\n\nFork a session.\n```ts\ntools.subagent_fork: (args: {\n  prompt: string;\n}) => Promise<{\n  id: string;\n}>\n```'
+const sdkSimilar = 'Available `run_code` tool `subagent_fork_extra`:\n```ts\ntools.subagent_fork_extra: (args: {}) => Promise<unknown>\n```'
+for (const blocks of [[sdkEdit, sdkFork, sdkSimilar], [sdkFork, sdkEdit], [sdkEdit, sdkFork], [sdkFork.replace('\nFork a session.\n', '')]]) {
+	const text = [sdkHeader, ...blocks].join('\n\n')
+	const expected = [sdkHeader, ...blocks.filter(block => block === sdkEdit || block === sdkSimilar)].join('\n\n')
+	const applied = applyModelSections({ sections: [{ name: 'tools:sdk', text }] }, gptContext)
+	equal(sectionText(applied, 'tools:sdk'), expected, '逐工具 SDK 只移除完整的 subagent_fork 段，保留同名参数和相似工具名')
+	ok(applyModelSections(applied, gptContext) === applied, '逐工具 SDK 再次组装不改变原文')
+}
+
+const sdkAfterword = 'Shared instructions after the SDK.'
+const sdkMismatched = sdkFork.replace('tools.subagent_fork:', 'tools.other:')
+for (const [text, expected] of [
+	[[sdkHeader, sdkFork, sdkAfterword].join('\n\n'), [sdkHeader, sdkAfterword].join('\n\n')],
+	[sdkMismatched, sdkMismatched],
+	['  /** Available `run_code` tool `edit`: */\n  edit: string;\n  subagent_fork: unknown;\n', '  /** Available `run_code` tool `edit`: */\n  edit: string;\n'],
+]) {
+	const applied = applyModelSections({ sections: [{ name: 'tools:sdk', text }] }, gptContext)
+	equal(sectionText(applied, 'tools:sdk'), expected, '仅按实际声明删除工具，保留 SDK 尾注和普通描述')
+}
+
 // cua_run_code：只看实际工具名与 GPT 画像，只追加 cua_run_code 的描述
 const CUA_DESC = 'Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images.'
 const WITH_CUA = { ...BASE, tools: [{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object', properties: {} } }] }
