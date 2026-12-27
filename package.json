@@ -20,11 +20,13 @@
     "./self-test": "./plugins/self-test.mjs",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "plugins/*.mjs",
     "cordis.patch.yml",
+    "icon.svg",
     "locale",
     "README.md",
     "CHANGELOG.md",
