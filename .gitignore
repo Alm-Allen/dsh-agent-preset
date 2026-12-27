@@ -1,3 +1,4 @@
+/.dsh/memory-id
 node_modules/
 AGENTS.md
 *.bak
@@ -5,4 +6,3 @@ AGENTS.md
 .plugin-test/
 .agents/
 .idea/
-

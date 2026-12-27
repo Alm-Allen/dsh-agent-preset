@@ -83,7 +83,7 @@ dsh plugin --profile web add @alm-allen/dsh-agent-preset
 | 模式 | 在会话日志中检查 | 预期结果 |
 | --- | --- | --- |
 | 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
-| PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的 `ToolArgsMap` 和 `ToolOutputMap` | 两张表均有 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
+| PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的逐工具声明段 | 逐工具段含 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
 | PTC（GPT） | 首条消息后的预设、`model-behavior:gpt` 和 `request/header` 的 `run_code` 描述 | 保持 PTC，系统段包含一次 PTC 批量引导，工具描述包含一次 GPT 工作流引导 |
 | 标准、PTC、聊天、极简 | `system/message` 中的协作要求 | 标准和 PTC 有独立的 `model-behavior:collaboration` 段，聊天和极简在完整系统提示末尾追加同一段文字，均只出现一次 |
 
@@ -91,9 +91,9 @@ dsh plugin --profile web add @alm-allen/dsh-agent-preset
 
 ## 兼容性
 
-`subagent_fork` 工具限制已在 DSH Desktop **0.3.0-rc.4** 的标准和 PTC 会话中验证。本包通过 bundle patch 插入宿主插件，并在 bundle 顶层禁用 `dsh-harness-dev-context`，不复制或替换原生预设。
+当前兼容基准为 DSH **0.4.0-rc.1**。已用该版本的源码和 npm 包复核，`tests/file-tools.cjs` 的标准和 PTC 集成测试通过；尚未在真实桌面会话中验证。本包通过 bundle patch 插入宿主插件，并在 bundle 顶层禁用 `dsh-harness-dev-context`，不复制或替换原生预设。
 
-DSH 升级时，复核代理工具的继承限制、调用守卫、PTC SDK 类型表格式和工具说明原文。另需检查 `systemPrompt.assemble` 的覆盖顺序、`AssembleContext.modelSelection`、`refreshContext` 的 `timeline:maintenance` 上下文以及 `agent/pre-step` 的两条提醒前缀。
+DSH 升级时，复核代理工具的继承限制、调用守卫、PTC 的逐工具 `tools:sdk` 声明格式和工具说明原文。另需检查 `systemPrompt.assemble` 的覆盖顺序、`AssembleContext.modelSelection` 和 `context.toolStep.declarations`、`refreshContext` 的 `timeline:maintenance` 上下文以及 `agent/pre-step` 的提醒前缀。
 
 ## 开发
 
@@ -106,7 +106,7 @@ node --check plugins/model-behavior.mjs
 node --check plugins/context-hygiene.mjs
 ```
 
-仓库内的 `tests/file-tools.cjs` 使用 `DSH_INSTALL_DIR` 指向的安装包，在独立 Cordis 实例中验证原生声明、PTC 绑定、同名工具拦截和卸载恢复。测试把组装结果写入内存会话，检查请求头、SDK 两张类型表、全局协作提示和 GPT 的 PTC 引导。测试不加载用户 profile，不请求模型，也不启动子代理。Desktop 需用 `DSH_NODE_EXECUTABLE` 并设置 `ELECTRON_RUN_AS_NODE=1` 才能读取安装包内的模块。
+仓库内的 `tests/file-tools.cjs` 使用 `DSH_INSTALL_DIR` 指向的安装包，在独立 Cordis 实例中验证原生声明、PTC 绑定、同名工具拦截和卸载恢复。测试把组装结果写入内存会话，检查请求头、SDK 逐工具声明、全局协作提示和 GPT 的 PTC 引导。测试不加载用户 profile，不请求模型，也不启动子代理。Desktop 需用 `DSH_NODE_EXECUTABLE` 并设置 `ELECTRON_RUN_AS_NODE=1` 才能读取安装包内的模块。
 
 包结构：
 

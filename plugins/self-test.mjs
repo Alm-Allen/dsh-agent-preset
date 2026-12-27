@@ -528,6 +528,23 @@ function host(rawTools = []) {
 	const advisorSession = subagentSession(); advisorSession.header.agentPreset = 'dsh-tools-advisor'
 	const advisor = { ctx: { preset: 'dsh-tools-advisor' }, session: advisorSession, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'gpt-5' }) }, runMaintenance() { advisorAttempts++ } }
 	await inserted({ agent: advisor, message: subagentMessage }); equal(advisorAttempts, 0, 'dsh-tools-advisor 不参与自动切换')
+
+	// DSH 0.4 的本地 fork 会继承父会话的 turn/start 并锁定预设，这些子代理不能尝试自动切换
+	for (const provider of ['fork', 'inherits-preset']) {
+		let attempts = 0
+		const inheritedSession = subagentSession(provider)
+		const inheritedAgent = { ctx: { preset: 'standard' }, session: inheritedSession, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'deepseek-v4.1-flash' }) }, runMaintenance() { attempts++ } }
+		await inserted({ agent: inheritedAgent, message: subagentMessage })
+		equal(attempts, 0, provider + ' 继承父上下文的子代理不尝试自动切换预设')
+	}
+	{
+		let attempts = 0
+		const inheritedStart = subagentSession('spawn')
+		inheritedStart.lastTurn = 1
+		const inheritedAgent = { ctx: { preset: 'standard' }, session: inheritedStart, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'deepseek-v4.1-flash' }) }, runMaintenance() { attempts++ } }
+		await inserted({ agent: inheritedAgent, message: subagentMessage })
+		equal(attempts, 0, '继承 turn/start 已锁定预设的子代理不尝试自动切换')
+	}
 }
 
 
