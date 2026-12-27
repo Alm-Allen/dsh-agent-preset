@@ -1,5 +1,12 @@
 # Changelog
 
+## [2026.1227.0] - 2026-12-27
+
+### 适配 DSH 0.4.0-rc.1
+
+- **兼容基准升到 DSH 0.4.0-rc.1。** 对照 `dsh-v0.3.0-rc.4` 到 `dsh-v0.4.0-rc.1` 的升级指南和源码复核：本插件使用的 `agent/created`、`agent/disposed`、`agent/inbox/inserted`、`agent/pre-step`、`system-prompt/assemble`、`tools/result` 与 `session/event` 契约未变；`subagent-fork-step` 的本地 fork 历史仍不满足 `capabilities.agentPreset && !inheritsParentContext`，不会进入自动选预设；`agent-carrier`、`ptc-remove-execution-mode`、`subagent-parent-options`、`cordis-event-options`、`cordis-std-timer` 和 `tool-registry-selector` 没有本插件的调用点。`tools:sdk` 的逐工具声明与 `timeline:maintenance` 上下文已按 RC.1 实际输出确认，无需修改运行时代码。
+- **离线验证：** 使用本机 npm 全局 0.4.0-rc.1 包运行 `tests/file-tools.cjs`，标准、PTC 和完整系统提示场景通过；未启动真实 profile，也未做桌面实机会话验证。
+
 ## [2026.1224.0] - 2026-12-24
 
 ### 恢复 edit 和 write 工具
