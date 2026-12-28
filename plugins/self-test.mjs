@@ -119,6 +119,19 @@ equal(applyModelBehavior(completePrompt, { ...dsContext, agent: minimalAgent }).
 const chatAgent = { session: { header: { agentPreset: 'chat' } } }
 ok(applyModelBehavior(completePrompt, { ...dsContext, agent: chatAgent }) === completePrompt, '聊天模式完整提示不追加协作要求')
 ok(applyModelBehavior(completePrompt, { ...gptContext, session: { header: { agentPreset: 'chat' } } }) === completePrompt, '聊天会话按 session header 跳过完整提示追加')
+const switchedChatSession = {
+	header: { agentPreset: 'ptc' },
+	snapshotEvents: () => [
+		{ type: 'agent-preset/selected', data: { agentPreset: 'chat' } },
+		{ type: 'model/selection', data: {} },
+	],
+}
+ok(applyModelBehavior(completePrompt, { ...dsContext, session: switchedChatSession }) === completePrompt, '聊天模式按最新预设选择事件识别，不受创建时 header 影响')
+const switchedAwaySession = {
+	header: { agentPreset: 'chat' },
+	snapshotEvents: () => [{ type: 'agent-preset/selected', data: { agentPreset: 'standard' } }],
+}
+ok(applyModelBehavior(completePrompt, { ...dsContext, session: switchedAwaySession }).sections[0].text.includes(collaborationGuidance), '会话后续切离 chat 时恢复协作要求')
 
 // 通用行为约定：子代理等待，并消除 edit、write 与 apply_patch 之间的优先级
 const waitText = 'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8.'

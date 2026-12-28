@@ -152,7 +152,7 @@ async function check(agentPreset, model) {
 	}
 }
 
-async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = true) {
+async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = true, createPreset = agentPreset) {
 	const ctx = new Context()
 	try {
 		for (const name of ['session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'agent']) {
@@ -161,8 +161,9 @@ async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = 
 		ctx.provide('agentPresets', {})
 		await ctx.plugin(load('@deepseek-ai/dsh-tool-registry-native'))
 		await ctx.plugin(load('@deepseek-ai/dsh-persona'), { prefix, complete: true, includeRuntimeContext: false })
-		const data = await ctx.sessionData.create('test', { agentPreset })
+		const data = await ctx.sessionData.create('test', { agentPreset: createPreset })
 		const session = Session.fromData(data, { mode: 'create' })
+		if (createPreset !== agentPreset) session.append('agent-preset/selected', { agentPreset })
 		const context = { session, agent: { session }, modelSelection: { model } }
 		const original = await ctx.systemPrompt.assemble(context)
 		assert.equal(original.sections.length, 1)
@@ -205,7 +206,7 @@ async function run() {
 	await check('ptc', 'gpt-5')
 	await check('ptc', 'deepseek')
 	await check('cordis', 'claude-sonnet')
-	await checkCompletePrompt('chat', '该助手为DeepSeek，由深度求索公司创造。', 'deepseek', false)
+	await checkCompletePrompt('chat', '该助手为DeepSeek，由深度求索公司创造。', 'deepseek', false, 'ptc')
 	await checkCompletePrompt('minimal', 'You are a helpful software engineer assistant.', 'gpt-5')
 	await checkCompletePrompt('dsh-tools-advisor', 'Test advisor persona.', 'gpt-5')
 }
