@@ -6,6 +6,7 @@
  */
 
 export const ADVISOR_SUBAGENT_PRESET = 'dsh-tools-advisor'
+const CHAT_PRESET = 'chat'
 export const BLOCKED_TOOLS = Object.freeze(['subagent_fork'])
 const BLOCKED_SDK_MEMBER = new RegExp(String.raw`^(?:  \/\*\* .* \*\/\n)?  (?:${BLOCKED_TOOLS.join('|')}): .*\n(?:    .*\n|  \}.*\n)*`, 'gm')
 const SDK_TOOL_SECTION = /(?:^|\n\n)Available `run_code` tool `(\w+)`:\n(?:\n[^\n]*\n)?```ts\ntools\.\1: \(args: [\s\S]*?\n```(?=\n|$)/g
@@ -41,6 +42,14 @@ const RUN_CODE_GUIDANCE_ANCHOR = 'Execute a TypeScript program against the avail
 
 export function isAdvisorAgent(agent) {
 	return agent?.session?.header?.agentPreset === ADVISOR_SUBAGENT_PRESET
+}
+
+function isChatSession(session) {
+	return session?.header?.agentPreset === CHAT_PRESET
+}
+
+function isChatContext(context) {
+	return isChatSession(context?.session) || isChatSession(context?.agent?.session)
 }
 
 /** 模型 ID 最后一段以 gpt 开头就算 GPT 画像。 */
@@ -172,8 +181,9 @@ function setOwnedSection(sections, name, order, text) {
 	return [...sections, { name, order, text, interpolate: false }]
 }
 
-// 完整提示只保留一个段落，展示和增量提交都要在原文末尾追加协作要求
-function withCompleteGuidance(sections) {
+// 完整提示只保留一个段落，展示和增量提交都要在原文末尾追加协作要求；聊天模式保持原文
+function withCompleteGuidance(sections, append = true) {
+	if (!append) return sections
 	const section = sections?.[0]
 	if (sections?.length !== 1 || !section?.complete || section.retire || section.kind === 'retired') return sections
 	if (section.text.includes(COLLABORATION_GUIDANCE)) return sections
@@ -186,7 +196,7 @@ export function applyModelSections(assembly, context) {
 	if (!Array.isArray(assembly.sections)) return assembly
 	const complete = assembly.sections.find(section => section?.complete)
 	if (complete) {
-		const sections = withCompleteGuidance(assembly.sections.length === 1 ? assembly.sections : [complete])
+		const sections = withCompleteGuidance(assembly.sections.length === 1 ? assembly.sections : [complete], !isChatContext(context))
 		return sections === assembly.sections ? assembly : { ...assembly, sections }
 	}
 	const advisor = isAdvisorAgent(context?.agent)
@@ -265,11 +275,11 @@ function installAssemblePatch(service, transform) {
 		const originalUpdates = service.systemUpdates
 		const ownedUpdates = Object.hasOwn(service, 'systemUpdates')
 		const patchedUpdates = function (session, sections, retry) {
-			return originalUpdates.call(this, session, withCompleteGuidance(sections), retry)
+			return originalUpdates.call(this, session, withCompleteGuidance(sections, !isChatSession(session)), retry)
 		}
 		const patched = async function (...args) {
 			let assembly = await original.apply(this, args)
-			const sections = withCompleteGuidance(assembly?.sections)
+			const sections = withCompleteGuidance(assembly?.sections, !isChatContext(args[0]))
 			if (sections !== assembly?.sections) assembly = { ...assembly, sections }
 			for (const layer of layers) assembly = layer(assembly, args[0])
 			return assembly

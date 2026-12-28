@@ -152,7 +152,7 @@ async function check(agentPreset, model) {
 	}
 }
 
-async function checkCompletePrompt(agentPreset, prefix, model) {
+async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = true) {
 	const ctx = new Context()
 	try {
 		for (const name of ['session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'agent']) {
@@ -175,7 +175,7 @@ async function checkCompletePrompt(agentPreset, prefix, model) {
 		}
 		const installed = await ctx.plugin(preset)
 		const prompt = await ctx.systemPrompt.assemble(context)
-		const expected = `${prefix}\n\n${COLLABORATION_GUIDANCE}`
+		const expected = expectGuidance ? `${prefix}\n\n${COLLABORATION_GUIDANCE}` : prefix
 		assert.deepEqual(prompt.sections, [{ ...original.sections[0], text: expected }])
 		const updates = prompt.systemUpdates(false)
 		assert.equal(updates.length, 1)
@@ -189,7 +189,11 @@ async function checkCompletePrompt(agentPreset, prefix, model) {
 		await installed.dispose()
 		const restored = await ctx.systemPrompt.assemble(context)
 		assert.deepEqual(restored.sections, original.sections)
-		assert.equal(restored.systemUpdates(false)[0].message.content.at(-1).text, prefix)
+		if (expectGuidance) {
+			assert.equal(restored.systemUpdates(false)[0].message.content.at(-1).text, prefix)
+		} else {
+			assert.deepEqual(restored.systemUpdates(false), [])
+		}
 		console.log(agentPreset + ' complete prompt OK')
 	} finally {
 		await ctx.fiber.dispose()
@@ -201,7 +205,7 @@ async function run() {
 	await check('ptc', 'gpt-5')
 	await check('ptc', 'deepseek')
 	await check('cordis', 'claude-sonnet')
-	await checkCompletePrompt('chat', '该助手为DeepSeek，由深度求索公司创造。', 'deepseek')
+	await checkCompletePrompt('chat', '该助手为DeepSeek，由深度求索公司创造。', 'deepseek', false)
 	await checkCompletePrompt('minimal', 'You are a helpful software engineer assistant.', 'gpt-5')
 	await checkCompletePrompt('dsh-tools-advisor', 'Test advisor persona.', 'gpt-5')
 }

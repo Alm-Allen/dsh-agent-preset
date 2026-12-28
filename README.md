@@ -4,7 +4,7 @@
 
 ## 做什么
 
-- **全局协作要求**适用于所有模型和预设，包括子代理及顾问。仅在用户明确要求时使用子代理；`consult_advisor` 是例外，工具可用时按工具说明用它征求第二意见，无需用户明确要求，规则仍适用于其他所有子代理委派。同时主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
+- **全局协作要求**适用于除聊天外的所有模型和预设，包括子代理及顾问；聊天模式保持原始完整系统提示，不追加协作要求。仅在用户明确要求时使用子代理；`consult_advisor` 是例外，工具可用时按工具说明用它征求第二意见，无需用户明确要求，规则仍适用于其他所有子代理委派。同时主动邀请用户共同确定方向、作出关键决策、分担实质工作、评审成果和迭代。
 - **GPT 画像**在 PTC 模式下提供批量调用和 `run_code` 工作流引导，普通模式保留通用批量调用引导。`cua_run_code` 的描述单独追加界面操作引导。
 - **非 GPT 画像**：普通工具上下文在 `model-behavior:non-gpt` section 写与 GPT 画像相同的批量调用引导；最终工具 description 含 `Execute a TypeScript program against the available tools.` 时，在 description 末尾追加基于 GPT 画像的 `GPT_RUN_CODE_GUIDANCE` 与 `GPT_PTC_BATCH_GUIDANCE` 扩写的 `run_code` 工作流引导，并清空该 section 避免和普通批量引导重复。
 - **全局工具限制**覆盖所有模型、预设和代理（含 PTC、子代理及顾问）。只禁用 `subagent_fork`，保留原预设提供的 `edit`、`write`、`apply_patch`、`read`、`read_image` 和普通 `subagent`，不给只读预设新增工具。
@@ -23,7 +23,7 @@
 
 > Only use subagents when explicitly requested by the user. `consult_advisor` is an exception to this rule: when the tool is available, use it to obtain a second opinion from the configured advisor as its tool guidance recommends, without requiring the user to explicitly request the consultation; the rule still applies to all other subagent delegation. Treat the user as a colleague and actively involve them throughout the work, from shaping the direction and making key decisions to sharing meaningful tasks, reviewing results, and iterating together. Users want to be genuine collaborators, not just observers.
 
-常规预设使用独立的 `model-behavior:collaboration` 段。聊天、极简和顾问等使用完整系统提示的预设在原文末尾追加同一段英文。此要求不改变工具权限。
+常规预设使用独立的 `model-behavior:collaboration` 段。极简和顾问等使用完整系统提示的预设在原文末尾追加同一段英文；聊天模式保持原始完整系统提示，不追加。此要求不改变工具权限。
 
 ### 通用基线
 
@@ -85,7 +85,8 @@ dsh plugin --profile web add @alm-allen/dsh-agent-preset
 | 标准 | `request/header` 的 `header.tools` | 有 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
 | PTC（GPT 和非 GPT） | 请求头只列出 `run_code`，查看 `system/message` 中 `tools:sdk` 的逐工具声明段 | 逐工具段含 `apply_patch`、`edit`、`read`、`subagent`、`write`，无 `subagent_fork` |
 | PTC（GPT） | 首条消息后的预设、`model-behavior:gpt` 和 `request/header` 的 `run_code` 描述 | 保持 PTC，系统段包含一次 PTC 批量引导，工具描述包含一次 GPT 工作流引导 |
-| 标准、PTC、聊天、极简 | `system/message` 中的协作要求 | 标准和 PTC 有独立的 `model-behavior:collaboration` 段，聊天和极简在完整系统提示末尾追加同一段文字，均只出现一次 |
+| 标准、PTC、极简 | `system/message` 中的协作要求 | 标准和 PTC 有独立的 `model-behavior:collaboration` 段，极简在完整系统提示末尾追加同一段文字，均只出现一次 |
+| 聊天 | `system/message` 中的协作要求 | 保持原始完整系统提示，不追加协作要求 |
 
 检查的是完整工具名。`schedule_edit` 是日程工具，`workspace-write` 是权限模式名，其他工具的 `action: "edit"` 参数也不是 `edit` 文件工具。插件不改写已提交的会话历史。
 

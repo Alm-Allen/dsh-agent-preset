@@ -114,6 +114,11 @@ const completePrompt = { ...BASE, sections: [{ name: 'deployment:persona-prefix'
 const withGuidance = applyModelBehavior(completePrompt, dsContext)
 equal(withGuidance.sections, [{ ...completePrompt.sections[0], text: `Custom persona\n\n${collaborationGuidance}` }], '完整提示保留身份原文，只追加协作要求')
 ok(applyModelBehavior(withGuidance, gptContext) === withGuidance, '完整提示切换模型不重复追加')
+const minimalAgent = { session: { header: { agentPreset: 'minimal' } } }
+equal(applyModelBehavior(completePrompt, { ...dsContext, agent: minimalAgent }).sections, withGuidance.sections, '极简完整提示仍追加协作要求')
+const chatAgent = { session: { header: { agentPreset: 'chat' } } }
+ok(applyModelBehavior(completePrompt, { ...dsContext, agent: chatAgent }) === completePrompt, '聊天模式完整提示不追加协作要求')
+ok(applyModelBehavior(completePrompt, { ...gptContext, session: { header: { agentPreset: 'chat' } } }) === completePrompt, '聊天会话按 session header 跳过完整提示追加')
 
 // 通用行为约定：子代理等待，并消除 edit、write 与 apply_patch 之间的优先级
 const waitText = 'Start independent delegations with `subagent` together in one assistant message and continue useful work while they run. The concurrency limit of all the subagents is 8.'
