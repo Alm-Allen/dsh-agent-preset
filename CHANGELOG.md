@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [2026.1230.0] - 2026-12-30
+
 ### 取消自动改选预设
 
 - **不再按模型或子代理身份自动选择、切换 Agent 预设。** 删除 `getAutoPreset`、`isGptAutoStandard`、`agentPresets` / `subagents` 依赖、首轮维护切换和 `agent/inbox/inserted` 中的模型判定。主会话、GPT、DeepSeek、普通子代理、继承型子代理和专用预设都保留原生继承或显式配置的预设；PTC 为主，传统模式仍可手动选择。
