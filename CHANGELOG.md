@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### 取消自动改选预设
+
+- **不再按模型或子代理身份自动选择、切换 Agent 预设。** 删除 `getAutoPreset`、`isGptAutoStandard`、`agentPresets` / `subagents` 依赖、首轮维护切换和 `agent/inbox/inserted` 中的模型判定。主会话、GPT、DeepSeek、普通子代理、继承型子代理和专用预设都保留原生继承或显式配置的预设；PTC 为主，传统模式仍可手动选择。
+- `agent/inbox/inserted` 只保留上下文卫生的 prepend 刷新职责，仍保证 `time-context` 重载后过滤器位于最外层。
+- 兼容基准改为官方 DSH `0.4.1-alpha.1`：`tools:sdk` 仅按逐工具 `Available ...` 声明块过滤 `subagent_fork`，删除旧版内联类型表分支；离线自测补充 GPT、DeepSeek、普通子代理、继承型子代理、专用预设与主会话均不改选的覆盖，并移除测试夹具中的预设服务依赖。
+- 同步更新 README、AGENTS、模型画像与运行时上下文说明。
+
 ## [2026.1228.2] - 2026-12-28
 
 ### 版本递增

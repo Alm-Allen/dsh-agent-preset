@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
-import { apply as applyAgentPreset, getAutoPreset, isGptAutoStandard } from './agent-preset.mjs'
+import * as agentPreset from './agent-preset.mjs'
 import {
 	BLOCKED_TOOLS,
 	COLLABORATION_GUIDANCE,
@@ -163,12 +163,19 @@ const testTools = [
 	...BASE.tools, { name: 'read_image' }, { name: 'todo_write' }, { name: 'schedule_edit' },
 	{ name: 'subagent' }, { name: 'subagent_fork_extra' },
 ]
+const behaviorSdkPreamble = 'Program-only SDK bindings:\n\n```ts\ndeclare function inspect(...values: unknown[]): void;\n```'
+const behaviorSdkEdit = 'Available `run_code` tool `edit`:\n\nEdit a file.\n```ts\ntools.edit: (args: {\n  file_path: string\n}) => Promise<unknown>\n```'
+const behaviorSdkWrite = 'Available `run_code` tool `write`:\n\nWrite a file.\n```ts\ntools.write: (args: {\n  file_path: string\n}) => Promise<unknown>\n```'
+const behaviorSdkFork = 'Available `run_code` tool `subagent_fork`:\n\nFork a session.\n```ts\ntools.subagent_fork: (args: {\n  prompt: string\n}) => Promise<unknown>\n```'
+const behaviorSdkSimilar = 'Available `run_code` tool `subagent_fork_extra`:\n```ts\ntools.subagent_fork_extra: (args: {}) => Promise<unknown>\n```'
+const behaviorSdkText = [behaviorSdkPreamble, behaviorSdkEdit, behaviorSdkWrite, behaviorSdkFork, behaviorSdkSimilar].join('\n\n')
+const behaviorSdkExpected = [behaviorSdkPreamble, behaviorSdkEdit, behaviorSdkWrite, behaviorSdkSimilar].join('\n\n')
 const testAssembly = { ...BASE, tools: testTools, sections: [
 	{ name: 'tool:write', text: nativeWriteGuidance },
 	{ name: 'tool:edit', text: nativeEditGuidance },
 	{ name: 'tool:subagent_fork', text: 'Fork guidance' },
 	{ name: 'tool:subagent', text: waitText.replace('`subagent`', '`subagent_fork` or `subagent`') },
-	{ name: 'tools:sdk', text: '  /** Edit */\n  edit: {\n    file_path: string\n  }\n  /** Write */\n  write: {\n    file_path: string\n  }\n  /** Fork */\n  subagent_fork: {\n    prompt: string\n  }\n  subagent_fork_extra: string\n  subagent_fork: unknown\n  subagent: unknown\n' },
+	{ name: 'tools:sdk', text: behaviorSdkText },
 	{ name: 'tool:apply_patch', text: 'Prefer apply_patch over separate edit calls for changes across files or separated regions. Give every hunk enough context.' },
 	{ name: 'tool:pty', text: 'Use a terminal; prefer shell/read/write/edit for bounded one-shot operations.' },
 ] }
@@ -180,7 +187,7 @@ for (const [label, context] of [['DeepSeek', dsContext], ['GPT', gptContext], ['
 	for (const name of blockedNames) equal(sectionText(applied, 'tool:' + name), '', `${label} 撤销 ${name} 指导`)
 	for (const name of restoredFileToolNames) equal(sectionText(applied, 'tool:' + name), name === 'edit' ? nativeEditGuidance : writeGuidanceWithoutPreference, `${label} 保留 ${name} 去掉偏好后的指导`)
 	equal(sectionText(applied, 'tool:subagent'), context.agent === advisorAgent ? waitText : waitOut, label + ' 保留普通子代理指导')
-	equal(sectionText(applied, 'tools:sdk'), '  /** Edit */\n  edit: {\n    file_path: string\n  }\n  /** Write */\n  write: {\n    file_path: string\n  }\n  subagent_fork_extra: string\n  subagent: unknown\n', label + ' 只删除 SDK 中的 subagent_fork 及其说明')
+	equal(sectionText(applied, 'tools:sdk'), behaviorSdkExpected, label + ' 只删除 SDK 中的 subagent_fork 及其说明')
 	equal(sectionText(applied, 'tool:apply_patch'), 'Give every hunk enough context.', label + ' 补丁指导不提 edit 也不偏向 apply_patch')
 	equal(sectionText(applied, 'tool:pty'), 'Use a terminal.', label + ' 终端指导直接删除偏好')
 	ok(applyModelBehavior(applied, context) === applied, label + ' 重复限制工具不改变结果')
@@ -208,7 +215,6 @@ const sdkMismatched = sdkFork.replace('tools.subagent_fork:', 'tools.other:')
 for (const [text, expected] of [
 	[[sdkHeader, sdkFork, sdkAfterword].join('\n\n'), [sdkHeader, sdkAfterword].join('\n\n')],
 	[sdkMismatched, sdkMismatched],
-	['  /** Available `run_code` tool `edit`: */\n  edit: string;\n  subagent_fork: unknown;\n', '  /** Available `run_code` tool `edit`: */\n  edit: string;\n'],
 ]) {
 	const applied = applyModelSections({ sections: [{ name: 'tools:sdk', text }] }, gptContext)
 	equal(sectionText(applied, 'tools:sdk'), expected, '仅按实际声明删除工具，保留 SDK 尾注和普通描述')
@@ -273,21 +279,10 @@ function host(rawTools = []) {
 			}
 		},
 		effect(effect) { const dispose = effect(); effects.push(dispose); return typeof dispose === 'function' ? dispose : () => {} },
-		logger: { warn() {} },
-		agents: { list: () => [], turnBoundaryOf: session => ({ lastTurn: session.lastTurn ?? 0 }) },
+		agents: { list: () => [] },
 		tools: { guard(handler) { handlers.set('guard', handler) } },
-		agentPresets: {
-			defaultId: 'cordis',
-			composedPreset: agentCtx => agentCtx.preset,
-			async select(agent, preset) { await Promise.resolve(); agent.ctx.preset = preset },
-		},
 		get(name) { return this[name] },
 	}
-	ctx.subagents = { getProvider: name => ({
-		spawn: { capabilities: { agentPreset: true }, inheritsParentContext: false },
-		fork: { capabilities: { agentPreset: false }, inheritsParentContext: true },
-		'inherits-preset': { capabilities: { agentPreset: true }, inheritsParentContext: true },
-	}[name]) }
 	ctx.systemPrompt = {
 		refreshContext(assembly, _context) { return assembly },
 		async assemble(context = {}) {
@@ -295,7 +290,7 @@ function host(rawTools = []) {
 			const waterfall = handlers.get('system-prompt/assemble')
 			const transformed = waterfall === undefined ? assembly : await waterfall(assembly, context, async () => assembly)
 			const renderedAtReturn = transformed.sections.map(section => ({ ...section }))
-			// 0.3 的真实行为：瀑布结果在前，原始 tools 在最后覆盖
+			// 0.4.1-alpha.1 的真实行为：瀑布结果在前，原始 tools 在最后覆盖
 			return {
 				...transformed,
 				tools: rawTools.map(tool => ({ ...tool })),
@@ -325,7 +320,7 @@ function host(rawTools = []) {
 	}
 	const existing = mockAgent('standard')
 	ctx.agents.list = () => [existing]
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	ok(active.has(existing), '插件加载时覆盖已有代理')
 	for (const preset of ['ptc', 'cordis', 'chat', 'minimal', 'dsh-tools-advisor', 'custom']) {
 		const agent = mockAgent(preset)
@@ -344,7 +339,7 @@ function host(rawTools = []) {
 
 {
 	const { ctx } = host([{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object' } }])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	const gpt = await ctx.systemPrompt.assemble({ modelSelection: { model: 'gpt-6.3-astra' } })
 	ok(gpt.tools[0].description.endsWith(GPT_CUA_GUIDANCE), '包装 service.assemble 后最终发布的 cua_run_code 描述带引号')
 	equal(JSON.stringify(gpt.systemUpdates(false)).split(collaborationGuidance).length - 1, 1, 'GPT 系统消息包含且仅包含一次协作要求')
@@ -357,7 +352,7 @@ function host(rawTools = []) {
 {
 	const runCodeDef = RUN_CODE_ASSEMBLY.tools[0]
 	const { ctx } = host([runCodeDef])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	const scope = {}
 	const toolStep = { agent: scope, declarations: [runCodeDef] }
 	const gpt = await ctx.systemPrompt.assemble({ ...gptContext, scope, toolStep })
@@ -388,7 +383,7 @@ function host(rawTools = []) {
 	const user = { role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '1' }] }
 	const input = [spill, ptc, seeded, sameText, time, user]
 	const { ctx, handlers, handlerOptions } = host([])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	const preStep = handlers.get('agent/pre-step')
 	ok(typeof preStep === 'function', '宿主插件注册 agent/pre-step 过滤器')
 	ok(handlerOptions.get('agent/pre-step')?.prepend === true, '过滤器以 prepend 注册，等 time-context 追加后再滤')
@@ -413,11 +408,8 @@ function host(rawTools = []) {
 	ok(isTimeContextSnapshot(time) && !isTimeContextSnapshot(sameText), '只认 time-context 的时间快照')
 	ok(PTC_STATE_RESET_PREFIX.startsWith('<system-reminder>\n') && TIME_CONTEXT_PREFIX.startsWith('<system-reminder>\n'), '两个过滤都要求 system-reminder 包装开头')
 	const beforeInbox = handlers.get('agent/pre-step')
-	await handlers.get('agent/inbox/inserted')({
-		agent: { ctx: { preset: 'standard' }, session: { header: {}, lastTurn: 0 }, inbox: { nextTurn: [] }, model: { current: () => ({ model: 'deepseek-v4.1-flash' }) }, runMaintenance() { throw new Error('不应切换') } },
-		message: { source: { kind: 'user' } },
-	})
-	ok(handlers.get('agent/pre-step') !== beforeInbox && handlerOptions.get('agent/pre-step')?.prepend === true, '每次收件后重新以 prepend 注册，防止 time-context 重载后插到前面')
+	await handlers.get('agent/inbox/inserted')({})
+	ok(handlers.get('agent/pre-step') !== beforeInbox && handlerOptions.get('agent/pre-step')?.prepend === true, '每次收件后重新以 prepend 注册上下文过滤，防止 time-context 重载后插到前面')
 }
 
 // Timeline 进度提醒：不随旧提示词层消失的独立消息与快照去重
@@ -426,7 +418,7 @@ function host(rawTools = []) {
 	const stable = { name: 'working-directory:current', text: 'test directory', interpolate: false }
 	const original = [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'do work' }] }]
 	const { ctx, handlers } = host([])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	const assemble = handlers.get('system-prompt/assemble')
 	const preStep = handlers.get('agent/pre-step')
 	const commit = handlers.get('session/event')
@@ -491,87 +483,62 @@ function host(rawTools = []) {
 	ok(Object.isFrozen(escaped) && Object.isFrozen(escaped.source) && Object.isFrozen(escaped.content[0]), 'Timeline notice 结构与旧版一致并冻结')
 }
 
-// 主会话始终保留原预设，仅子代理参与首轮自动选择
+// 取消自动改选：任意模型、预设与代理来源在收件时都只刷新上下文过滤
 {
 	const { ctx, handlers } = host([])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
+	equal(Object.keys(agentPreset).sort(), ['apply', 'name'], '入口只导出插件名和 apply，不保留自动选择判定')
 	const inserted = handlers.get('agent/inbox/inserted')
 	const message = { source: { kind: 'user' } }
-	for (const [model, preset] of [
-		['GPT', 'ptc'], ['gpt-5', 'cordis'], ['GpT4', 'minimal'], ['gpt-5', 'chat'],
-		['gpt-5', 'standard'], ['openai/gpt-5', 'ptc'], ['gpt-6.3-astra', 'ptc'],
-		['deepseek-v4.1-flash', 'standard'], ['claude-sonnet', 'cordis'], [undefined, 'chat'],
-	]) {
-		let attempts = 0
-		const agent = { ctx: { preset }, session: { header: {}, lastTurn: 0 }, model: { current: () => model && { provider: 'p', model } },
-			runMaintenance(task) { attempts++; return task() } }
-		await inserted({ agent, message })
-		equal(attempts, 0, `${model} 主会话首轮不触发预设切换`)
-		equal(agent.ctx.preset, preset, `${model} 主会话保留 ${preset}`)
-	}
-	equal(isGptAutoStandard('gpt-5', false), false, 'GPT 主会话不命中自动标准模式规则')
-	equal(getAutoPreset('gpt-5', false), undefined, 'GPT 主会话不自动选择预设')
-	equal(getAutoPreset('deepseek-v4.1-flash', true), 'ptc', 'DeepSeek 子代理自动选择 PTC')
-	equal(getAutoPreset('vendor/DeepSeek-R1', true), 'ptc', '模型 ID 任意位置含 DeepSeek 都选 PTC')
-	equal(getAutoPreset('gpt-deepseek-cross', true), 'ptc', '同时命中 DeepSeek 与 GPT 时优先选 PTC')
-	equal(getAutoPreset('gpt-5', true), 'standard', 'GPT 子代理自动选择 standard')
-	equal(getAutoPreset('openai/gpt-5', true), 'standard', '最后一段为 GPT 的子代理自动选择 standard')
-	equal(getAutoPreset('deepseek-v4.1-flash', false), undefined, 'DeepSeek 主代理不自动选择 PTC')
-	equal(getAutoPreset('claude-sonnet', true), undefined, '其他模型子代理不自动选择预设')
-	const descriptorEvent = (provider, seq) => ({ type: 'subagent/descriptor', seq, data: { version: 3, mode: 'continuable', provider, label: 'child' } })
-	const subagentSession = (provider = 'spawn') => ({ header: { parentSession: 'parent', origin: 'subagent' }, lastTurn: 0, snapshotEvents: () => [descriptorEvent(provider, 0)], isOwnSeq: () => true })
-	const subagentMessage = { source: { kind: 'agent-message' } }
-	for (const [model, preset, expected] of [
-		['GPT', 'ptc', 'standard'], ['openai/gpt-5', 'ptc', 'standard'], ['vendor/openai/GPT-5', 'cordis', 'standard'],
-		['deepseek-v4.1-flash', 'standard', 'ptc'], ['vendor/DeepSeek-R1', 'cordis', 'ptc'],
-		['xdeepseekx', 'standard', 'ptc'], ['gpt-deepseek-cross', 'standard', 'ptc'], ['deepseek-v4.1-flash', 'ptc', 'ptc'],
-		['claude-sonnet', 'ptc', 'ptc'], ['claude-sonnet', 'cordis', 'cordis'], [undefined, 'ptc', 'ptc'],
-	]) {
-		const maintenanceList = []
-		const agent = { ctx: { preset }, session: subagentSession(), inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ provider: 'p', model }) },
-			runMaintenance(task) { const pending = task(); maintenanceList.push(pending); return pending } }
-		inserted({ agent, message: subagentMessage }); inserted({ agent, message: subagentMessage })
-		equal(maintenanceList.length, expected === preset ? 0 : 1, `${model} 子代理只在 GPT 或 DeepSeek 时尝试切换预设`)
-		await Promise.all(maintenanceList); equal(agent.ctx.preset, expected, `${model} 子代理首轮后预设为 ${expected}`)
-	}
 	let attempts = 0
-	const started = { ctx: { preset: 'ptc' }, session: { header: {}, lastTurn: 1 }, inbox: { nextTurn: [] }, model: { current: () => ({ model: 'GPT' }) }, runMaintenance() { attempts++ } }
-	await inserted({ agent: started, message })
-	equal(attempts, 0, '已开始的会话不自动切换')
-	for (const origin of ['side', 'rewind']) {
-		let n = 0; const a = { ctx: { preset: 'ptc' }, session: { header: { parentSession: 'p', origin }, lastTurn: 0 }, inbox: { nextTurn: [] }, model: { current: () => ({ model: 'GPT' }) }, runMaintenance() { n++ } }
-		await inserted({ agent: a, message }); equal(n, 0, origin + ' 会话不参与自动选择'); equal(a.ctx.preset, 'ptc', origin + ' 保持原预设')
+	for (const [model, preset, origin, provider = 'spawn'] of [
+		['gpt-5', 'ptc', 'main'], ['GPT', 'standard', 'main'], ['openai/gpt-5', 'cordis', 'main'],
+		['deepseek-v4.1-flash', 'standard', 'main'], ['vendor/DeepSeek-R1', 'ptc', 'main'],
+		['claude-sonnet', 'minimal', 'main'], [undefined, 'chat', 'main'],
+		['gpt-5', 'ptc', 'subagent'], ['openai/gpt-5', 'standard', 'subagent'],
+		['deepseek-v4.1-flash', 'standard', 'subagent'], ['vendor/DeepSeek-R1', 'cordis', 'subagent'],
+		['gpt-deepseek-cross', 'ptc', 'subagent'], ['gpt-5', 'standard', 'subagent', 'fork'],
+		['deepseek-v4.1-flash', 'standard', 'subagent', 'inherits-preset'],
+		['gpt-5', 'dsh-tools-advisor', 'subagent'], ['deepseek-v4.1-flash', 'custom', 'subagent'],
+		['gpt-5', 'ptc', 'side'], ['deepseek-v4.1-flash', 'ptc', 'rewind'],
+	]) {
+		const agent = {
+			ctx: { preset },
+			session: {
+				header: { origin, parentSession: origin === 'main' ? undefined : 'parent', agentPreset: preset, lastTurn: 0 },
+				lastTurn: 0,
+				snapshotEvents: () => [{ type: 'subagent/descriptor', seq: 0, data: { version: 3, mode: 'continuable', provider, label: 'child' } }],
+				isOwnSeq: () => true,
+			},
+			inbox: { nextTurn: [message] },
+			model: { current: () => model ? { provider: 'p', model } : undefined },
+			runMaintenance(task) { attempts += 1; return task() },
+		}
+		await inserted({ agent, message })
+		equal(agent.ctx.preset, preset, `${model ?? '无模型'} / ${origin} / ${preset} 保持原预设`)
 	}
-	let advisorAttempts = 0
-	const advisorSession = subagentSession(); advisorSession.header.agentPreset = 'dsh-tools-advisor'
-	const advisor = { ctx: { preset: 'dsh-tools-advisor' }, session: advisorSession, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'gpt-5' }) }, runMaintenance() { advisorAttempts++ } }
-	await inserted({ agent: advisor, message: subagentMessage }); equal(advisorAttempts, 0, 'dsh-tools-advisor 不参与自动切换')
-
-	// DSH 0.4 的本地 fork 会继承父会话的 turn/start 并锁定预设，这些子代理不能尝试自动切换
-	for (const provider of ['fork', 'inherits-preset']) {
-		let attempts = 0
-		const inheritedSession = subagentSession(provider)
-		const inheritedAgent = { ctx: { preset: 'standard' }, session: inheritedSession, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'deepseek-v4.1-flash' }) }, runMaintenance() { attempts++ } }
-		await inserted({ agent: inheritedAgent, message: subagentMessage })
-		equal(attempts, 0, provider + ' 继承父上下文的子代理不尝试自动切换预设')
-	}
-	{
-		let attempts = 0
-		const inheritedStart = subagentSession('spawn')
-		inheritedStart.lastTurn = 1
-		const inheritedAgent = { ctx: { preset: 'standard' }, session: inheritedStart, inbox: { nextTurn: [subagentMessage] }, model: { current: () => ({ model: 'deepseek-v4.1-flash' }) }, runMaintenance() { attempts++ } }
-		await inserted({ agent: inheritedAgent, message: subagentMessage })
-		equal(attempts, 0, '继承 turn/start 已锁定预设的子代理不尝试自动切换')
+	equal(attempts, 0, 'GPT、DeepSeek、子代理、专用预设与主会话均不触发预设改选')
+	for (const source of ['user', 'agent-message']) {
+		let sourceAttempts = 0
+		const started = {
+			ctx: { preset: 'standard' },
+			session: { header: { origin: 'subagent' }, lastTurn: 1 },
+			inbox: { nextTurn: [] },
+			model: { current: () => ({ model: 'GPT' }) },
+			runMaintenance() { sourceAttempts += 1 },
+		}
+		await inserted({ agent: started, message: { source: { kind: source } } })
+		equal(sourceAttempts, 0, `${source} 入队也不触发预设改选`)
+		equal(started.ctx.preset, 'standard', `${source} 入队保持原预设`)
 	}
 }
-
 
 // 共享 service 的包装有引用计数，卸掉一个安装者不会破坏另一个安装者
 {
 	const { ctx, effects } = host([{ name: 'cua_run_code', description: CUA_DESC, parameters: { type: 'object' } }])
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	const first = effects.splice(0)
-	applyAgentPreset(ctx)
+	agentPreset.apply(ctx)
 	for (const dispose of first) dispose()
 	const still = await ctx.systemPrompt.assemble(gptContext)
 	ok(still.tools[0].description.endsWith(GPT_CUA_GUIDANCE), '卸掉一个安装者后另一个安装者的工具描述包装仍生效')

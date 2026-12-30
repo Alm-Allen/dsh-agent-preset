@@ -18,7 +18,6 @@ const allowedNames = ['apply_patch', 'edit', 'read', 'subagent', 'write']
 
 // CLI 不含测试工具包，按宿主的注册流程让当前作用域负责注销测试代理
 function registerTestAgent(ctx, agent) {
-	if (typeof ctx.agents.register === 'function') return ctx.agents.register(agent)
 	return ctx.effect(async function* () {
 		yield ctx.agents.enter(agent)
 		await ctx.agents.announce(agent, 'startup')
@@ -31,12 +30,11 @@ async function check(agentPreset, model) {
 	let scope, registry
 	try {
 		for (const name of ['session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'agent']) {
-			await ctx.plugin(load('@deepseek-ai/dsh-' + name).default)
+			await ctx.use(load('@deepseek-ai/dsh-' + name).default)
 		}
 		const data = await ctx.sessionData.create('test', { agentPreset })
 		const session = Session.fromData(data, { mode: 'create' })
 		const agent = { id: 'test', session }
-		ctx.provide('agentPresets', {})
 		ctx.provide('fs', {})
 		ctx.provide('workingDirectory', {})
 		// 加载出货工具定义，不提供启动子代理的后端
@@ -45,7 +43,7 @@ async function check(agentPreset, model) {
 			resolveMaxDepth: () => undefined,
 			maxActiveSubagents: 8,
 		})
-		await ctx.plugin(Object.assign(inner => {
+		await ctx.use(Object.assign(inner => {
 			scope = createScope(inner, agent)
 			agent.ctx = scope.ctx
 			if (ptc) {
@@ -53,11 +51,11 @@ async function check(agentPreset, model) {
 				registry.mountRoot()
 			}
 		}, { inject: ['tools', 'systemPrompt'] }))
-		if (!ptc) await ctx.plugin(load('@deepseek-ai/dsh-tool-registry-native'))
-		await ctx.plugin(load('@deepseek-ai/dsh-tool-fs'))
+		if (!ptc) await ctx.use(load('@deepseek-ai/dsh-tool-registry-native'))
+		await ctx.use(load('@deepseek-ai/dsh-tool-fs'))
 		const delegation = load('@deepseek-ai/dsh-tool-subagent')
-		await ctx.plugin(delegation, { provider: 'spawn', toolName: 'subagent' })
-		await ctx.plugin(delegation, { provider: 'fork', toolName: 'subagent_fork' })
+		await ctx.use(delegation, { provider: 'spawn', toolName: 'subagent' })
+		await ctx.use(delegation, { provider: 'fork', toolName: 'subagent_fork' })
 		const definitions = step => ptc ? registry.bindings(agent, step) : step.declarations
 		const names = step => definitions(step).map(tool => tool.name).sort()
 		const original = ToolStep.capture(ctx.tools, agent)
@@ -65,7 +63,7 @@ async function check(agentPreset, model) {
 		assert.deepEqual(before, [...allowedNames, ...blockedNames].sort())
 		// 分别验证插件热加载时已有的代理和之后创建的代理
 		if (!ptc) await registerTestAgent(ctx, agent)
-		const installed = await ctx.plugin(preset)
+		const installed = await ctx.use(preset)
 		if (ptc) await registerTestAgent(ctx, agent)
 		const step = ToolStep.capture(ctx.tools, agent)
 		assert.deepEqual(names(step), allowedNames)
@@ -105,18 +103,11 @@ async function check(agentPreset, model) {
 		if (ptc) {
 			const sdk = systemMessages.filter(message => message.source.sections.some(section => section.name === 'tools:sdk'))
 				.flatMap(message => message.content.map(block => block.text)).join('\n')
-			if (sdk.includes('Available `run_code` tool `')) {
-				const headings = [...sdk.matchAll(/^Available `run_code` tool `(\w+)`:$/gm)]
-				const signatures = [...sdk.matchAll(/^tools\.(\w+): \(args: /gm)]
-				assert.deepEqual(headings.map(match => match[1]), allowedNames)
-				assert.deepEqual(signatures.map(match => match[1]), allowedNames)
-			} else {
-				for (const map of ['ToolArgsMap', 'ToolOutputMap']) {
-					const body = sdk.match(new RegExp(`${map} [^{]*\\{([\\s\\S]*?)^\\}`, 'm'))?.[1]
-					assert.ok(body, map)
-					assert.deepEqual([...body.matchAll(/^  (\w+):/gm)].map(match => match[1]).sort(), allowedNames, map)
-				}
-			}
+			assert.match(sdk, /Program-only SDK bindings:/)
+			const headings = [...sdk.matchAll(/^Available `run_code` tool `(\w+)`:$/gm)]
+			const signatures = [...sdk.matchAll(/^tools\.(\w+): \(args: /gm)]
+			assert.deepEqual(headings.map(match => match[1]), allowedNames)
+			assert.deepEqual(signatures.map(match => match[1]), allowedNames)
 		} else {
 			for (const name of ['edit', 'write']) assert.ok(ctx.tools.get(name, agent))
 			for (const name of blockedNames) assert.equal(ctx.tools.get(name, agent), undefined)
@@ -156,11 +147,10 @@ async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = 
 	const ctx = new Context()
 	try {
 		for (const name of ['session-data-persisted', 'session-projection', 'system-prompt', 'tools', 'agent']) {
-			await ctx.plugin(load('@deepseek-ai/dsh-' + name).default)
+			await ctx.use(load('@deepseek-ai/dsh-' + name).default)
 		}
-		ctx.provide('agentPresets', {})
-		await ctx.plugin(load('@deepseek-ai/dsh-tool-registry-native'))
-		await ctx.plugin(load('@deepseek-ai/dsh-persona'), { prefix, complete: true, includeRuntimeContext: false })
+		await ctx.use(load('@deepseek-ai/dsh-tool-registry-native'))
+		await ctx.use(load('@deepseek-ai/dsh-persona'), { prefix, complete: true, includeRuntimeContext: false })
 		const data = await ctx.sessionData.create('test', { agentPreset: createPreset })
 		const session = Session.fromData(data, { mode: 'create' })
 		if (createPreset !== agentPreset) session.append('agent-preset/selected', { agentPreset })
@@ -174,7 +164,7 @@ async function checkCompletePrompt(agentPreset, prefix, model, expectGuidance = 
 				session.append('system/message', { turn: 1, step: 1, message }, intent)
 			}
 		}
-		const installed = await ctx.plugin(preset)
+		const installed = await ctx.use(preset)
 		const prompt = await ctx.systemPrompt.assemble(context)
 		const expected = expectGuidance ? `${prefix}\n\n${COLLABORATION_GUIDANCE}` : prefix
 		assert.deepEqual(prompt.sections, [{ ...original.sections[0], text: expected }])

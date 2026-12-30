@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Agent Presets",
-    "description": "Model-specific guidance. Main sessions keep their selected preset. Only subagents select a preset by model. Only subagent_fork is disabled for all agents."
+    "description": "Model-specific guidance without automatic preset selection or switching. Only subagent_fork is disabled for all agents."
   }
 }
